@@ -640,6 +640,12 @@ static void bridge_message(char *msg) {
         if (sp) { *sp = 0; bruecke_send(reply, sp + 1, rl - (size_t)(sp + 1 - reply)); }
         else bruecke_send(reply, NULL, 0);
     }
+    /* After the phone's hello: today's activity for its history. */
+    if (rl && !strncmp(msg, "hello", 5)) {
+        rl = br_msg_health(reply, sizeof reply, werk_port_now());
+        char *sp = rl ? memchr(reply, ' ', rl) : NULL;
+        if (sp) { *sp = 0; bruecke_send(reply, sp + 1, rl - (size_t)(sp + 1 - reply)); }
+    }
     switch (act.type) {
     case BR_ACT_SET_TIME: {
         struct timeval tv = { .tv_sec = (time_t)act.utc };

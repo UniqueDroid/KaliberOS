@@ -45,6 +45,7 @@ import argparse
 import calendar
 import hashlib
 import hmac
+import re
 import io
 import json
 import os
@@ -163,11 +164,28 @@ def cmd_pack(args: argparse.Namespace) -> None:
             die("no engine compiler found (set $QJSC and/or $MQJSC)")
         mf["entries"] = entries
 
+        # Phone part (bruecke-protocol.md §8): travels in the package as
+        # companion.js; KaliberLink runs it, the watch ignores the entry
+        # (it is still covered by the signature like every other entry).
+        extra = []
+        comp = mf.get("companion")
+        if comp:
+            cpath = os.path.join(appdir, comp.get("main", "CompanionActivity.js"))
+            if not os.path.exists(cpath):
+                die(f"companion.main {cpath} not found")
+            if os.path.getsize(cpath) > 64 * 1024:
+                die("companion script over 64 KB")
+            for h in comp.get("hosts", []):
+                if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", h):
+                    die(f"companion.hosts: '{h}' is not a plain host name")
+            shutil.copy(cpath, os.path.join(tmp, "companion.js"))
+            extra.append("companion.js")
+
         mpath = os.path.join(tmp, "manifest.json")
         json.dump(mf, open(mpath, "w"), indent=2)
 
         with tarfile.open(out, "w") as tar:
-            for name in ["manifest.json", *sorted(entries.values())]:
+            for name in ["manifest.json", *sorted([*entries.values(), *extra])]:
                 tar.add(os.path.join(tmp, name), arcname=name)
 
     engines = "+".join(sorted(entries))

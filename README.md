@@ -20,7 +20,14 @@ ESP-IDF / FreeRTOS
 the only board since the unification) the system interface is
 **Lünette** - LVGL 9.6 in the openWatchOS look (`components/luenette/`);
 JS Complications start from it and draw with the same Inter fonts.
+The phone side is **[KaliberLink](https://github.com/UniqueDroid/KaliberLink)**
+(Android) over the **Brücke**, a BLE link (`components/bruecke/`,
+[protocol](docs/concept/bruecke-protocol.md)): time, notifications,
+weather, music, find, apps and firmware without WiFi, phone parts of apps.
 KaliberOS is licensed GPL-2.0 (`LICENSE`).
+
+The flash layout has two 4 MB app slots (`partitions.csv`); coming from
+an older build, run `idf.py erase-flash` once before flashing.
 
 ```sh
 tools/sim/build_lu.sh && tests/lu/run.sh     # the LVGL UI in the simulator, PNGs in tests/lu/out

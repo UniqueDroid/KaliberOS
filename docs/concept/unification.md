@@ -165,22 +165,24 @@ on top of `jw.*` and scales the 368×448 coordinate space to the panel.
 Companion parts are kept in the package but stay inert until Brücke exists.
 Language packs (`type: language`) map to `werk/i18n` system strings.
 
-## 6. Brücke — the companion bridge (wave C, design only)
+## 6. Brücke — the companion bridge (wave C)
 
-Protocol draft: [`bruecke-protocol.md`](bruecke-protocol.md). Decided
-2026-12-03: a **new Android app** speaks it (not the patched openWatchOS
+Protocol: [`bruecke-protocol.md`](bruecke-protocol.md) (as implemented;
+its §10 has the status). Decided 2026-12-03: a **new Android app**,
+[KaliberLink](https://github.com/UniqueDroid/KaliberLink), speaks it (not the patched openWatchOS
 APK); it is meant to serve openWatchOS's own M78 firmware later too.
 
 Modeled on openWatchOS's proven split: the watch never holds API keys or
 talks to the internet for an app; the phone does, under a per-app host
 allow-list.
 
-- Transport: one NimBLE GATT service, two characteristics (rx/tx), framed
-  messages `{ch, app, seq, payload ≤ 200 B}`.
-- Channels: `time` (sync), `notify` (post/clear → `werk/notify`),
-  `weather` (push → `werk/weather`), `app` (per-app message, delivered to
-  that app's `onEvent`), `install` (package transfer, same HMAC check as
-  `net_svc`), `cmd` (music, find phone, camera shutter).
+- Transport: one NimBLE GATT service (RX write, TX notify, INFO read),
+  frames with sequence/fragment numbers, bulk transfers with ACK every 16
+  fragments and CRC32 - `components/bruecke`.
+- Channels: `time`, `notify`/`notify.clear` (→ `werk/notify`), `weather`
+  (→ `werk/weather`), `music`, `find`, `app:<id>` (that app's `onEvent`,
+  `jw.phone`), `install` (same HMAC check as `net_svc`), `ota`, `key`,
+  `health`.
 - Phone side: a new app (decided, see `bruecke-protocol.md` §8); the
   patched DeeFit APK stays with hellowatch3 for the stock M78 firmware.
 
@@ -270,14 +272,29 @@ on the C6 - check the `werk: alarm` log line instead).
 | Real fonts in JS Complications (jw.ui named sizes -> Inter, antialiased into the stripes) | `gfx` font backend, `kaliber/lu_gfx_text.c` | `tests/sim/run.sh` PNGs |
 | LVGL display/touch port, brightness, launcher hand-over UI <-> JS app | `kaliber/esp/lu_port_esp.c`, `board.c`, `launcher.c` | ESP-IDF 6.0.3 build - **not on hardware** |
 
-Firmware image: 2.10 MB of the 2.5 MB app partition (16 % left). The flash
-has 16 MB; growing `ota_0/ota_1` to 4 MB each is the obvious next step,
-but it moves the littlefs partition (installed apps are lost once) -
-left for Jan to decide.
+Firmware image: 2.10 MB at the time of wave A2.
+
+### Wave C - Brücke and KaliberLink
+
+| Part | Where | Checked by |
+|---|---|---|
+| Brücke watch side: frames, bulk, messages → Werk | `components/bruecke` | `tests/host/test_bruecke.c` |
+| NimBLE GATT, passkey pairing, install/OTA sinks, launcher routing | `bruecke/gatt.c`, `launcher.c` | ESP-IDF build - **not on hardware** |
+| `jw.phone`, `.oapps` `send()`/`message()` | `unruh/modules/js_phone.c`, `tools/atelier` | sims |
+| Lünette phone page, passkey, find, music from the phone | `luenette/kaliber/lu_bridge.c` | `tests/lu/phone.lu` |
+| `atelier pack` puts a companion script into the `.comp` | `tools/atelier/atelier.py` | `nuki` import + pack |
+| KaliberLink (Android) | `UniqueDroid/KaliberLink` | unit tests (frames, bulk with loss, signature = `atelier push`), APK build |
+
+Partitions (decided 2026-12-03): two 4 MB app slots, 6 MB apps
+(`partitions.csv`). The first flash of this layout needs
+`idf.py erase-flash`; installed apps are pushed again. Image with NimBLE:
+2.47 MB of 4 MB (38 % left). Static DRAM 264 KB of 452 KB - the heap left
+for NimBLE, LVGL and QuickJS together is the first number to read off the
+device.
 
 ## 10. Open decisions for Jan
 
-0. Enlarge the app partitions (see above)?
+0. ~~Enlarge the app partitions?~~ Yes, 2 × 4 MB (2026-12-03).
 1. ~~Archive `esp-watchos`?~~ Yes (2026-12-03).
 2. ~~Brücke phone side?~~ New app, `bruecke-protocol.md` (2026-12-03).
 3. Merge order: this branch to `main` after review on the C6 (the board
