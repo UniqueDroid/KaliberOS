@@ -4,3 +4,10 @@
 CONFIG_IDF_TARGET="esp32c6"
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+
+# Lünette (LVGL 9.6) - mirrors tools/sim/lvgl/lv_conf.h, keep them in step.
+CONFIG_LV_MEM_SIZE=65536
+CONFIG_LV_USE_THEME_DEFAULT=y
+CONFIG_LV_THEME_DEFAULT_DARK=y
+# Not CONFIG_LV_ATTRIBUTE_FAST_MEM_USE_IRAM: with LVGL 9.6 and GCC 14 it
+# fails to build (conflicting .iram1 sections in lv_draw_sw_blend_to_a8.c).

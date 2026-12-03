@@ -115,6 +115,26 @@ extern const gfx_font_t gfx_font_time_large; /* components/gfx/gfx_font64x96.h *
 void gfx_draw_text_font(const gfx_ctx_t *ctx, int x, int y, const char *str,
                          int scale, const gfx_font_t *font);
 
+/**
+ * Optional antialiased text backend (unification wave A2): a board whose
+ * UI layer carries real fonts (Lünette's Inter/LVGL fonts on the C6)
+ * installs one, and jw.ui's named sizes then draw with it into the same
+ * stripes, alpha-blended - so JS Complications get the same type as the
+ * system screens. Without a backend everything stays on the bitmap fonts.
+ */
+typedef enum { GFX_SIZE_SMALL = 1, GFX_SIZE_MEDIUM, GFX_SIZE_LARGE, GFX_SIZE_DIGITS } gfx_size_t;
+
+typedef struct {
+    int  (*width)(const char *str, gfx_size_t size);
+    int  (*line_height)(gfx_size_t size);
+    /* (x, y) = top-left of the line box, panel-absolute, clipped like
+     * everything else in gfx; ink from color (RGB565). */
+    void (*draw)(const gfx_ctx_t *ctx, int x, int y, const char *str, gfx_size_t size, uint16_t color);
+} gfx_font_backend_t;
+
+void gfx_set_font_backend(const gfx_font_backend_t *b);
+const gfx_font_backend_t *gfx_font_backend(void);
+
 #ifdef __cplusplus
 }
 #endif

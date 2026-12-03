@@ -1,8 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
-# Board selection: idf.py -DKALIBER_BOARD=watchy_v3 build
+# Board selection (one reference board since the unification: the
+# Waveshare ESP32-C6-Touch-AMOLED-2.06): idf.py -DKALIBER_BOARD=waveshare_c6_amoled build
 if(NOT DEFINED KALIBER_BOARD)
-    set(KALIBER_BOARD "watchy_v3")
+    set(KALIBER_BOARD "waveshare_c6_amoled")
 endif()
 message(STATUS "Kaliber board: ${KALIBER_BOARD}")
 

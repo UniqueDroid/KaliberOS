@@ -46,7 +46,7 @@ static JSValue ui_clear(JSContext *ctx, JSValueConst t, int argc, JSValueConst *
 }
 
 /* Defined below with the wave-A additions; text() needs them. */
-typedef struct { const gfx_font_t *font; int scale; uint16_t color; int align; } text_opts_t;
+typedef struct { const gfx_font_t *font; int scale; uint16_t color; int align; gfx_size_t named; } text_opts_t;
 static text_opts_t text_opts(JSContext *ctx, int argc, JSValueConst *argv, int i);
 
 /* text(x, y, str, scale?) - the original form, unchanged - or
@@ -61,13 +61,17 @@ static JSValue ui_text(JSContext *ctx, JSValueConst t, int argc, JSValueConst *a
     const char *s = JS_ToCString(ctx, argv[2]);
     if (!s) return JS_EXCEPTION;
     text_opts_t o = text_opts(ctx, argc, argv, 3);
-    int w = gfx_text_width(s, o.scale, o.font);
+    /* A named size with scale 1 goes to the antialiased backend if the
+     * board has one (gfx/text.h); scaled or legacy calls stay bitmap. */
+    const gfx_font_backend_t *be = (o.named && o.scale == 1) ? gfx_font_backend() : NULL;
+    int w = be ? be->width(s, o.named) : gfx_text_width(s, o.scale, o.font);
     if (o.align == 1) x -= w / 2;
     else if (o.align == 2) x -= w;
     gfx_ctx_t g = s_gfx_ctx;
     g.color = o.color;
     if (g.fb) {
-        if (o.font) gfx_draw_text_font(&g, (int)x, (int)y, s, o.scale, o.font);
+        if (be) be->draw(&g, (int)x, (int)y, s, o.named, o.color);
+        else if (o.font) gfx_draw_text_font(&g, (int)x, (int)y, s, o.scale, o.font);
         else gfx_draw_text(&g, (int)x, (int)y, s, o.scale);
     }
     ESP_LOGD(TAG, "text(%d,%d) x%d: %s", (int)x, (int)y, o.scale, s);
@@ -203,12 +207,18 @@ static const gfx_font_t *font_by_name(const char *n) {
 /* 4th argument of text()/textWidth(): a number (legacy scale) or an
  * options object {size, scale, color, align: "left"|"center"|"right"}. */
 static text_opts_t text_opts(JSContext *ctx, int argc, JSValueConst *argv, int i) {
-    text_opts_t o = { NULL, 1, default_ink(), 0 };
+    text_opts_t o = { NULL, 1, default_ink(), 0, 0 };
     if (i >= argc || JS_IsUndefined(argv[i])) return o;
     if (JS_IsNumber(argv[i])) { int32_t s = 1; JS_ToInt32(ctx, &s, argv[i]); o.scale = s; return o; }
     if (!JS_IsObject(argv[i])) return o;
     JSValue v = JS_GetPropertyStr(ctx, argv[i], "size");
-    if (JS_IsString(v)) { const char *n = JS_ToCString(ctx, v); o.font = font_by_name(n); JS_FreeCString(ctx, n); }
+    if (JS_IsString(v)) {
+        const char *n = JS_ToCString(ctx, v);
+        o.font = font_by_name(n);
+        o.named = !n ? 0 : !strcmp(n, "small") ? GFX_SIZE_SMALL : !strcmp(n, "medium") ? GFX_SIZE_MEDIUM
+                : !strcmp(n, "large") ? GFX_SIZE_LARGE : !strcmp(n, "digits") ? GFX_SIZE_DIGITS : 0;
+        JS_FreeCString(ctx, n);
+    }
     JS_FreeValue(ctx, v);
     v = JS_GetPropertyStr(ctx, argv[i], "scale");
     if (JS_IsNumber(v)) { int32_t s = 1; JS_ToInt32(ctx, &s, v); o.scale = s; }
@@ -235,7 +245,8 @@ static JSValue ui_text_width(JSContext *ctx, JSValueConst t, int argc, JSValueCo
     const char *s = JS_ToCString(ctx, argv[0]);
     if (!s) return JS_EXCEPTION;
     text_opts_t o = text_opts(ctx, argc, argv, 1);
-    int w = gfx_text_width(s, o.scale, o.font);
+    const gfx_font_backend_t *be = (o.named && o.scale == 1) ? gfx_font_backend() : NULL;
+    int w = be ? be->width(s, o.named) : gfx_text_width(s, o.scale, o.font);
     JS_FreeCString(ctx, s);
     return JS_NewInt32(ctx, w);
 }

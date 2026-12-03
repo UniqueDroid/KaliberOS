@@ -16,6 +16,16 @@ HAL           Board abstraction       components/board_hal/boards/<board>/
 ESP-IDF / FreeRTOS
 ```
 
+**Watch UI:** on the reference board (Waveshare ESP32-C6-Touch-AMOLED-2.06,
+the only board since the unification) the system interface is
+**Lünette** - LVGL 9.6 in the openWatchOS look (`components/luenette/`);
+JS Complications start from it and draw with the same Inter fonts.
+KaliberOS is licensed GPL-2.0 (`LICENSE`).
+
+```sh
+tools/sim/build_lu.sh && tests/lu/run.sh     # the LVGL UI in the simulator, PNGs in tests/lu/out
+```
+
 **Unification (December 2026):** KaliberOS is becoming the one home for
 `esp-watchos` and the feature set of the `hellowatch3` firmware, with the
 Waveshare ESP32-C6 AMOLED as reference board - see
@@ -75,8 +85,8 @@ submodule itself stays untouched upstream code).
 ```sh
 git submodule update --init third_party/quickjs   # once, or clone with --recurse-submodules
 
-idf.py -DKALIBER_BOARD=watchy_v3 set-target esp32s3
-idf.py -DKALIBER_BOARD=watchy_v3 build flash monitor
+idf.py set-target esp32c6        # board: waveshare_c6_amoled (default, the only one)
+idf.py build flash monitor
 ```
 
 ## Building and pushing a Complication

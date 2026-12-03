@@ -60,8 +60,8 @@ App({
     for (var i = this.top; i < list.length && i < this.top + vis; i++) {
       var n = list[i], y = KIT.TOP + (i - this.top) * KIT.ROW;
       if (!n.read) ui.rect(0, y + 8, 6, KIT.ROW - 18, KIT.C.accent);
-      ui.text(KIT.M, y + 8, KIT.fit(n.app, 220), { size: 'small', scale: 2, color: KIT.C.dim });
-      ui.text(KIT.W - KIT.M, y + 8, ago(n.ts), { size: 'small', scale: 2, color: KIT.C.dim, align: 'right' });
+      ui.text(KIT.M, y + 8, KIT.fit(n.app, 220), { size: 'small', color: KIT.C.dim });
+      ui.text(KIT.W - KIT.M, y + 8, ago(n.ts), { size: 'small', color: KIT.C.dim, align: 'right' });
       ui.text(KIT.M, y + 34, KIT.fit(n.title || n.body, KIT.W - 2 * KIT.M),
               { size: 'medium', color: n.read ? KIT.C.dim : KIT.C.fg });
       ui.rect(0, y + KIT.ROW - 2, KIT.W, 2, KIT.C.line);

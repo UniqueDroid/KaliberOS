@@ -454,7 +454,16 @@ static void run_line(char *line) {
     }
 }
 
+#ifdef KB_SIM_LU_TEXT
+#include "lvgl.h"
+void lu_gfx_text_install(void);
+#endif
+
 int main(int argc, char **argv) {
+#ifdef KB_SIM_LU_TEXT
+    lv_init();                 /* font lookups only - no display */
+    lu_gfx_text_install();     /* like the C6 launcher: jw.ui text in Inter */
+#endif
     if (argc != 4) {
         fprintf(stderr, "usage: %s <app-dir> <script> <out-dir>\n", argv[0]);
         return 2;

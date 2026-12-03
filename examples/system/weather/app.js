@@ -22,7 +22,7 @@ function icon(key, x, y, s, color) {
   }
 }
 
-function deg(t) { return Math.round(t) + '\''; }   /* no degree glyph in the ASCII fonts */
+function deg(t) { return Math.round(t) + '\u00b0'; }
 
 App({
   onInit: function () {},
@@ -35,7 +35,7 @@ App({
     if (!w) { KIT.centered(KIT.S('wx.none'), 220, 'medium', KIT.C.dim); return; }
 
     icon(w.icon, 110, 150, 120);
-    ui.text(KIT.W - KIT.M, 110, deg(w.temp), { size: 'large', scale: 2, color: KIT.C.fg, align: 'right' });
+    ui.text(KIT.W - KIT.M, 96, deg(w.temp), { size: 'digits', color: KIT.C.fg, align: 'right' });
     ui.text(KIT.W - KIT.M, 186, KIT.S('wx.' + w.icon), { size: 'medium', color: KIT.C.fg, align: 'right' });
     ui.text(KIT.M, 236, KIT.fit(w.city, 220), { size: 'medium', color: KIT.C.dim });
     ui.text(KIT.W - KIT.M, 236, deg(w.lo) + ' / ' + deg(w.hi), { size: 'medium', color: KIT.C.dim, align: 'right' });

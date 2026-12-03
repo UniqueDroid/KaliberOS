@@ -1,3 +1,9 @@
+> **Superseded (2026-12-03):** Jan decided to use LVGL after all - the
+> watch UI is now Lünette (`components/luenette/`, LVGL 9.6, taken from
+> openWatchOS), and the Watchy board is no longer part of the project.
+> See `docs/concept/unification.md`. Kept as the record of the earlier
+> reasoning.
+
 # Base decision — pull LVGL into KaliberOS, or KaliberOS into esp-watchos?
 
 A comparison, not a plan (project chat 2026-09-07): which codebase should

@@ -187,9 +187,19 @@ static esp_err_t disp_sleep(void) {
     return esp_lcd_panel_io_tx_param(s_io, 0x10, NULL, 0);
 }
 
+/* DCS write-display-brightness (0x51), the command the init sequence
+ * already uses. Through the panel-io layer directly, so the QSPI opcode
+ * framing esp_lcd_sh8601 applies internally is spelled out here
+ * (0x02 = write command, command byte in bits 8..15). Not yet
+ * hardware-verified. */
+static esp_err_t disp_set_brightness(uint8_t percent) {
+    uint8_t v = (uint8_t)((percent > 100 ? 100 : percent) * 255 / 100);
+    return esp_lcd_panel_io_tx_param(s_io, (0x02 << 24) | (0x51 << 8), &v, 1);
+}
+
 static const display_ops_t disp_ops = {
     .init = disp_init, .begin_frame = NULL, .blit_region = disp_blit_region,
-    .end_frame = disp_end_frame, .sleep = disp_sleep,
+    .end_frame = disp_end_frame, .sleep = disp_sleep, .set_brightness = disp_set_brightness,
 };
 
 /* ------------------------------------------------------------------ input */
@@ -243,6 +253,21 @@ static const display_ops_t disp_ops = {
 static i2c_master_bus_handle_t s_i2c_bus;
 static i2c_master_dev_handle_t s_touch_dev;
 static TaskHandle_t s_touch_task;
+/* Live finger state for input_ops_t.touch_read (LVGL polls it): bit 31 =
+ * down, x in bits 16..27, y in 0..11. One word, so a reader on js_task
+ * never sees x from one sample and y from another. */
+static volatile uint32_t s_touch_now;
+
+static void touch_set(bool down, uint16_t x, uint16_t y) {
+    s_touch_now = (down ? 0x80000000u : 0u) | ((uint32_t)(x & 0xFFF) << 16) | (y & 0xFFF);
+}
+
+static bool touch_read(int16_t *x, int16_t *y) {
+    uint32_t v = s_touch_now;
+    *x = (int16_t)((v >> 16) & 0xFFF);
+    *y = (int16_t)(v & 0xFFF);
+    return (v & 0x80000000u) != 0;
+}
 
 static bool ft3168_read_reg(uint8_t reg, uint8_t *out) {
     return i2c_master_transmit_receive(s_touch_dev, &reg, 1, out, 1, 100) == ESP_OK;
@@ -287,7 +312,10 @@ static bool ft3168_read_xy(uint16_t *x, uint16_t *y) {
  * lifted, FINGERNUM back to 0) or this safety cap is reached does the
  * gesture resolve. */
 #define GESTURE_POLL_MS 20
-#define GESTURE_MAX_MS  800
+/* Long enough for a drag or a slow list scroll (the live point feeds
+ * LVGL, touch_read above); the swipe/tap classification below only
+ * uses start and end point either way. */
+#define GESTURE_MAX_MS  10000
 
 static void post_normalized(event_type_t type, uint16_t x, uint16_t y) {
     /* Normalized 0..1000 (permille of panel w/h) - event_bus.h's
@@ -318,6 +346,7 @@ static void touch_task(void *arg) {
         uint16_t x0, y0;
         if (!ft3168_read_xy(&x0, &y0)) continue;
         uint16_t x_last = x0, y_last = y0;
+        touch_set(true, x0, y0);
 
         int64_t t_start = esp_timer_get_time();
         for (;;) {
@@ -327,7 +356,9 @@ static void touch_task(void *arg) {
             uint16_t x, y;
             if (!ft3168_read_xy(&x, &y)) break;
             x_last = x; y_last = y;
+            touch_set(true, x, y);
         }
+        touch_set(false, x_last, y_last);
 
         int32_t dx = (int32_t)x_last - (int32_t)x0;
         int32_t dy = (int32_t)y_last - (int32_t)y0;
@@ -496,7 +527,7 @@ static esp_err_t input_arm_wake(void) {
 }
 
 static const input_ops_t input_ops = {
-    .init = input_init, .arm_wake = input_arm_wake,
+    .init = input_init, .arm_wake = input_arm_wake, .touch_read = touch_read,
 };
 
 /* ------------------------------------------------------------------ power */

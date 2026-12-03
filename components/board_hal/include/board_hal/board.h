@@ -77,6 +77,8 @@ typedef struct {
     esp_err_t (*end_frame)(bool full);
     /* Put panel into deepest sleep state (before deep sleep / idle). */
     esp_err_t (*sleep)(void);
+    /* Optional (may be NULL): panel brightness 0..100 %. */
+    esp_err_t (*set_brightness)(uint8_t percent);
 } display_ops_t;
 
 typedef struct {
@@ -85,6 +87,11 @@ typedef struct {
     esp_err_t (*init)(void);
     /* Configure wake sources so buttons work out of deep sleep. */
     esp_err_t (*arm_wake)(void);
+    /* Optional (may be NULL): the raw touch point right now, in panel
+     * pixels - for a UI toolkit that does its own gesture recognition
+     * (Lünette/LVGL). Polled from js_task; the board's classified
+     * EV_TOUCH_* events keep flowing alongside for everything else. */
+    bool (*touch_read)(int16_t *x, int16_t *y);   /* true = pressed */
 } input_ops_t;
 
 typedef struct {

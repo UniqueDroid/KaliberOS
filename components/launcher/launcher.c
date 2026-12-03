@@ -49,6 +49,9 @@
 #include "cadran/cadran.h"
 #include "werk/werk.h"
 #include "werk_port/werk_port.h"
+#include "werk/settings.h"
+#include "luenette.h"
+#include "lu_port.h"
 
 static const char *TAG = "launcher";
 
@@ -91,6 +94,11 @@ typedef struct {
     char                  app_id[KB_APP_ID_MAX];
     bool                  app_ok;
     kb_launcher_state_t   state;
+    /* Lünette (LVGL) owns the panel in WATCHFACE/MENU; the JS stripe
+     * renderer only while a Complication runs (APP). false = the UI
+     * didn't come up, the native fallback screens below stay in use. */
+    bool                  ui;
+    char                  pending_js[KB_APP_ID_MAX];
 } launcher_t;
 
 static launcher_t L;
@@ -375,9 +383,15 @@ static void render_current_face(void) {
 }
 
 static void enter_watchface(void) {
+    bool was_app = L.state == KB_LSTATE_APP;
     teardown_engine_if_running();
     L.state = KB_LSTATE_WATCHFACE;
     kb_launcher_state_set(L.state);
+    if (L.ui) {
+        if (was_app) lu_port_resume();   /* the panel was the JS renderer's */
+        lu_home();
+        return;
+    }
     render_current_face();
 }
 
@@ -385,7 +399,54 @@ static void enter_menu(void) {
     teardown_engine_if_running();
     L.state = KB_LSTATE_MENU;
     kb_launcher_state_set(L.state);
+    if (L.ui) { lu_show_menu(); return; }
     draw_menu_placeholder();
+}
+
+/* ------------------------------------------- Lünette platform hooks */
+
+/* Installed Complications of type app, for "Meine Apps" and the pinned
+ * rows of the app list. The manifest has no display name yet - the last
+ * segment of the id stands in, capitalized. */
+int lu_js_apps(lu_js_app_t *out, int max) {
+    static const uint32_t PALETTE[] = { 0xFF375F, 0xFF9F0A, 0x30D158, 0x0A84FF, 0xBF5AF2, 0x64D2FF };
+    char (*ids)[KB_APP_ID_MAX] = malloc(sizeof(*ids) * LU_JS_APPS_MAX);   /* 1 KB: heap, not stack */
+    if (!ids) return 0;
+    int n = kb_store_list(ids, LU_JS_APPS_MAX), k = 0;
+    for (int i = 0; i < n && k < max; i++) {
+        kb_manifest_t mf;
+        if (kb_store_read_manifest(ids[i], &mf) != ESP_OK || mf.type != KB_APP_APP) continue;
+        if (ids[i][0] == '.') continue;   /* reserved (selftest) packages */
+        lu_js_app_t *a = &out[k];
+        strlcpy(a->id, ids[i], sizeof a->id);
+        const char *dot = strrchr(ids[i], '.');
+        strlcpy(a->name, dot ? dot + 1 : ids[i], sizeof a->name);
+        if (a->name[0] >= 'a' && a->name[0] <= 'z') a->name[0] = (char)(a->name[0] - 32);
+        a->colour = PALETTE[k % (sizeof PALETTE / sizeof PALETTE[0])];
+        a->pinned = werk_settings_pin_slot(ids[i]) >= 0;
+        k++;
+    }
+    free(ids);
+    return k;
+}
+
+/* Called from inside an LVGL event: only noted here, started by the
+ * loop once lv_timer_handler() has returned. */
+void lu_open_js(const char *id) { strlcpy(L.pending_js, id, sizeof L.pending_js); }
+
+static void start_pending_js(void) {
+    char id[KB_APP_ID_MAX];
+    strlcpy(id, L.pending_js, sizeof id);
+    L.pending_js[0] = '\0';
+    L.state = KB_LSTATE_APP;
+    kb_launcher_state_set(L.state);
+    if (!app_boot(id)) {
+        ESP_LOGW(TAG, "'%s' did not start", id);
+        enter_watchface();
+        return;
+    }
+    /* first frame of the app replaces the UI's last frame completely */
+    jw_ui_take_dirty();
 }
 
 /* Placeholder for real menu navigation (§3) - "the single available
@@ -500,6 +561,13 @@ static int werk_dispatch(void) {
                      werk_event_name(ev[i].type), ev[i].id);
             if (js_call_hook(L.eng, JS_HOOK_ON_EVENT, json, NULL) != JS_OK) app_fail("werk event");
         }
+        if (L.ui) {
+            /* A ringing alarm always comes to the front - out of a JS
+             * Complication too. Everything else reaches the UI when it
+             * is showing. */
+            if (ev[i].type == WERK_EV_ALARM && L.state == KB_LSTATE_APP) enter_watchface();
+            if (L.state != KB_LSTATE_APP) lu_werk_event(&ev[i]);
+        }
     }
     if (n) {
         /* A fixed short buzz from the launcher itself - an app that wants
@@ -525,6 +593,27 @@ static void dispatch(const event_t *ev, const char *src) {
     ESP_LOGI(TAG, "dispatch: type=%d arg=%lu src=%s state=%d",
              ev->type, (unsigned long)ev->arg, src, L.state);
     char json[128];
+    /* Lünette mode: LVGL reads the touch panel itself (touch_read), the
+     * classified gestures are only for the JS stripe path. The two
+     * buttons: PWR = back to the watch face, BOOT = sync mode
+     * (atelier push needs a way in without the old native menu). */
+    if (L.ui && L.state != KB_LSTATE_APP) {
+        if (ev->type == EV_TOUCH_TAP || ev->type == EV_TOUCH_SWIPE) { kb_power_touch(); return; }
+        if (ev->type == EV_BUTTON) {
+            kb_power_touch();
+            if (ev->arg == KB_BTN_BACK) { lu_home(); return; }
+            if (ev->arg == KB_BTN_DOWN) {
+                kb_power_pause();
+                kb_net_svc_run_sync_mode();
+                kb_power_touch();
+                lu_port_resume();
+                return;
+            }
+            return;
+        }
+        if (ev->type == EV_IDLE_TIMEOUT) { if (L.state != KB_LSTATE_WATCHFACE) enter_watchface(); else lu_home(); return; }
+        if (ev->type != EV_NET_RESULT) return;
+    }
     switch (ev->type) {
     /* Touch bring-up, revised (project chat 2026-09-07): the original
      * tap-anywhere-on-the-screen interaction (any first pass, tap
@@ -704,6 +793,11 @@ static void js_task(void *arg) {
      * practice (app_suspend_and_sleep() always reverts it first) but
      * degrade safely if it somehow were, same as an unrecognized value
      * (kb_launcher_state_get() already clamps that case). */
+    /* Lünette: the watch UI (LVGL). On success it owns the panel from
+     * here on; the native screens below are the fallback if it can't
+     * start (no RAM for its draw buffer, say). */
+    L.ui = lu_port_start() == ESP_OK;
+
     L.state = kb_launcher_state_get();
     kb_wake_cause_t wc = kb_power_wake_cause();
     kb_launcher_state_t persisted = L.state; /* pre-revert, for the wake-check screen below */
@@ -714,15 +808,15 @@ static void js_task(void *arg) {
      * the two invariants a MENU wake actually exercises; a WATCHFACE or
      * APP wake has nothing to confirm here (APP's own check is in
      * app_suspend_and_sleep(), the only place it's ever exited from). */
-    if (persisted == KB_LSTATE_MENU) {
-        if (wc == KB_WAKE_RTC_TIMER) draw_wake_check_screen("TICK: MENU->FACE OK");
-        else if (wc == KB_WAKE_BUTTON) draw_wake_check_screen("BTN-WAKE: MENU OK");
-    }
-
-    if (L.state == KB_LSTATE_MENU) {
-        draw_menu_placeholder();
+    if (L.ui) {
+        L.state = KB_LSTATE_WATCHFACE;   /* the UI always starts on its watch face */
     } else {
-        render_current_face();
+        if (persisted == KB_LSTATE_MENU) {
+            if (wc == KB_WAKE_RTC_TIMER) draw_wake_check_screen("TICK: MENU->FACE OK");
+            else if (wc == KB_WAKE_BUTTON) draw_wake_check_screen("BTN-WAKE: MENU OK");
+        }
+        if (L.state == KB_LSTATE_MENU) draw_menu_placeholder();
+        else render_current_face();
     }
 
     /* synthesize wake event so the app can react to the wake cause */
@@ -741,7 +835,14 @@ static void js_task(void *arg) {
 
     event_t ev;
     for (;;) {
-        uint32_t to = L.app_ok ? js_next_timer_ms(L.eng) : UINT32_MAX;
+        bool ui_mode = L.ui && L.state != KB_LSTATE_APP;
+        uint32_t to;
+        if (ui_mode) {
+            to = lu_port_step();   /* LVGL timers, touch, 100 ms / 1 s UI ticks */
+            if (L.pending_js[0]) { start_pending_js(); app_render_if_dirty(); continue; }
+        } else {
+            to = L.app_ok ? js_next_timer_ms(L.eng) : UINT32_MAX;
+        }
         if (!b->caps.sleep_model_deep && to > 1000) to = 1000;
         bool got = kb_bus_receive(&ev, to);
         /* The 1 s cap above is for Werk's sake only - a wake-up that
@@ -754,7 +855,7 @@ static void js_task(void *arg) {
             js_dispatch_timers(L.eng);
         }
         int werk_n = werk_dispatch();
-        if (got || timer_due || werk_n) app_render_if_dirty();
+        if (!(L.ui && L.state != KB_LSTATE_APP) && (got || timer_due || werk_n)) app_render_if_dirty();
         if (!b->caps.sleep_model_deep) kb_power_idle();
     }
 }

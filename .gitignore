@@ -20,3 +20,4 @@ tests/host/out/
 tests/sim/out/
 tools/sim/out/
 build_watchy/
+tests/lu/out/

@@ -41,9 +41,9 @@ App({
       if (h > 0) ui.rect(bx + i * bw + 1, by - h, bw - 2, h, i === jw.clock.now()[3] ? KIT.C.accent : KIT.C.fg);
     }
     ui.rect(KIT.M, by, KIT.W - 2 * KIT.M, 2, KIT.C.line);
-    ui.text(KIT.M, by + 8, '0', { size: 'small', scale: 2, color: KIT.C.dim });
-    ui.text(KIT.W / 2, by + 8, '12', { size: 'small', scale: 2, color: KIT.C.dim, align: 'center' });
-    ui.text(KIT.W - KIT.M, by + 8, '24', { size: 'small', scale: 2, color: KIT.C.dim, align: 'right' });
+    ui.text(KIT.M, by + 8, '0', { size: 'small', color: KIT.C.dim });
+    ui.text(KIT.W / 2, by + 8, '12', { size: 'small', color: KIT.C.dim, align: 'center' });
+    ui.text(KIT.W - KIT.M, by + 8, '24', { size: 'small', color: KIT.C.dim, align: 'right' });
 
     var km = (t.distance / 1000).toFixed(1) + ' km', kc = fmt(t.kcal) + ' ' + KIT.S('act.kcal');
     ui.text(KIT.M, 330, km, { size: 'medium', color: KIT.C.fg });

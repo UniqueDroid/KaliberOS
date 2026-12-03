@@ -1,12 +1,24 @@
 # KaliberOS unification concept
 
 One OS, one repository: **KaliberOS** absorbs `esp-watchos` and grows to the
-feature set of the `hellowatch3` firmware (openWatchOS on the M78). The
-**Waveshare ESP32-C6-Touch-AMOLED-2.06** (`waveshare_c6_amoled`) becomes the
-reference design; `watchy_v3` stays as the second HAL target that keeps the
-abstraction honest.
+feature set of the `hellowatch3` firmware (openWatchOS on the M78) - the
+KaliberOS architecture with the **look of openWatchOS**. The
+**Waveshare ESP32-C6-Touch-AMOLED-2.06** (`waveshare_c6_amoled`) is the one
+reference board.
 
-Status: concept + first implementation wave (branch
+**Decisions from Jan, 2026-12-03** (they supersede parts of the first
+version of this document and of `docs/design/base-decision.md`):
+
+- **LVGL is used** (9.6) for the watch UI. The UI is taken over from
+  openWatchOS `fw/` (`ui/`, `apps/`, `owf/`), bound to KaliberOS as
+  **Lünette** (`components/luenette/`).
+- **KaliberOS is GPL-2.0** (`LICENSE`), so that code can be used as is.
+  The Inter and Font Awesome fonts stay under the SIL OFL 1.1.
+- **Watchy v3 is out of the project** (it has its own firmware concept);
+  `boards/watchy_v3` is removed, the C6 is the default board. The HAL
+  stays, so another board can still be added the same way.
+
+Status: concept + waves A and A2 implemented (branch
 `feature/unification-werk`). Decisions marked **[Jan]** are proposals that
 need Jan's sign-off before they become final; nothing in this branch merges
 to `main`, archives `esp-watchos`, or changes `hellowatch3` on its own.
@@ -28,17 +40,17 @@ ported by *function*, not by code. This concept builds on that.
 1. **KaliberOS is the single home.** Everything new lands here. `esp-watchos`
    is frozen as a reference once its features are covered (§7) — archiving
    it on GitHub is a **[Jan]** decision, not done by this branch.
-2. **C6 AMOLED is the reference board.** New features are designed against
-   `waveshare_c6_amoled` first (410×502 RGB565, touch, always-on). Watchy v3
-   must still *build* and degrade gracefully via caps; it doesn't block.
+2. **C6 AMOLED is the reference board** (410×502 RGB565, touch, always-on,
+   no PSRAM). Watchy v3 was dropped (see above).
 3. **hellowatch3 is a spec, not a code donor.** The JieLi/pi32v2 code doesn't
    run on an ESP32. What carries over: the feature list (§3), the app format
    ideas (§5), the companion message model (§6), the language-pack model.
-4. **Services are C, UIs are Complications.** Every system feature is split
-   into a board-neutral C service (`components/werk/`, host-testable, no
-   ESP-IDF) and a JS front end shipped as a regular Complication. The same
-   service is the single source of truth for Cadran providers *and* `jw.*`
-   modules ("one source, two facades", `js-api.md` §4a).
+4. **Services are C, the system UI is Lünette.** Every system feature is a
+   board-neutral C service (`components/werk/`, host-testable, no ESP-IDF);
+   the system screens are Lünette's LVGL pages (from openWatchOS), and the
+   same service also backs the `jw.*` modules for JS Complications and the
+   Cadran providers - one source, several facades (`js-api.md` §4a). The
+   JS versions in `examples/system/` stay as `jw.*` reference apps.
 5. **Capabilities, not promises.** Hardware the reference board lacks (heart
    rate, SpO2, vibration motor) gets an API that reports *unavailable*,
    never fake data — same rule as `battery_mv()` today.
@@ -79,7 +91,9 @@ Legend: ✅ exists · 🟡 partial · ❌ missing · — not applicable.
 ## 4. Architecture
 
 ```
-Complications (JS)       system apps (examples/system/*) + user apps + .oapps imports
+Lünette (LVGL 9.6)       watch face, app list, control centre, activity, notifications,
+                         built-in apps - openWatchOS look (components/luenette)
+Complications (JS)       user apps + .oapps imports + jw.* reference apps (examples/system)
 ───────────────────────
 jw.* modules             jw.ui  jw.sensors  jw.device  jw.alarm  jw.chrono  jw.notify
                          jw.health  jw.settings  jw.weather  jw.i18n   (unruh/modules)
@@ -186,7 +200,7 @@ weather into the real Werk code.
 | `wifi_shared` (scan, connect, AES creds) | `net_svc` STA mode | wave C, keep the MAC-derived-key caveat from its README |
 | `webserver_shared` (Basic Auth settings UI) | `net_svc` | wave C |
 | `bt_shared` (NimBLE adv) | Brücke | wave C |
-| `homescreen_shared`, `brookesia_core`, LVGL | dropped | replaced by launcher menu + Complications |
+| `homescreen_shared`, `brookesia_core` | dropped | replaced by Lünette (LVGL, openWatchOS look) |
 | Apps: Timer, Settings | `examples/system/timer`, `settings` | **wave A** |
 | Apps: WiFi Analyzer, Signal Tracker, Network Scanner, Port Checker, WiFi Connect | Complications on `jw.net` | wave C |
 | App: Flappy | Complication | wave B (needs `jw.ui` rect primitives — done in A) |
@@ -231,14 +245,35 @@ sessions, HR/SpO2 API ready for a board that has the sensor.
 | `.oapps` import + compatibility shim | `tools/atelier/` | fixture app through the simulator; Jan's `uhr`, `hallo`, `sokoban`, `nuki` import, `uhr`/`sokoban` run |
 | Host simulator | `tools/sim/` | itself |
 
-Hardware checklist for the C6 before merging: boot log shows
+Hardware checklist for the C6 before merging (A and A2): `luenette: up`
+in the log and the watch face on the panel; swipes reach apps, control
+centre, activity and notifications; taps in the app list open the
+built-in apps; brightness slider changes the panel; a Complication from
+"Meine Apps" starts and swipe right comes back to the UI. Boot log also shows
 `imu: QMI8658 at 0x..` and `rtc: PCF85063 time ...`; steps count up while
 walking; time survives a full power-off after one `atelier push`; the
 system apps react to taps where they are drawn; an alarm buzzes (no motor
 on the C6 - check the `werk: alarm` log line instead).
 
+### Wave A2 - Lünette (LVGL UI)
+
+| Part | Where | Checked by |
+|---|---|---|
+| openWatchOS UI (tiles, list, control centre, activity rings, notifications, stopwatch, timer, alarms, weather, pulse, music, lamp, settings) | `components/luenette/ui`, `apps` | `tests/lu/run.sh` (scripted finger, PNGs) |
+| Bound to Werk: stopwatch, timer, alarms, settings, notifications, weather, steps | `components/luenette/kaliber/lu_bridge.c`, edited builtin apps | `tests/lu/werk.lu` (alarm rings over an open app, snooze, JS-started countdown ends in the timer page) |
+| Built-in KaliberOS watch face (Inter 120 px digits) | `kaliber/lu_face.c` | simulator |
+| "Meine Apps": installed Complications, pin to the list, start via the launcher | `lu_bridge.c`, `launcher.c` | simulator (hooks), ESP-IDF build |
+| Real fonts in JS Complications (jw.ui named sizes -> Inter, antialiased into the stripes) | `gfx` font backend, `kaliber/lu_gfx_text.c` | `tests/sim/run.sh` PNGs |
+| LVGL display/touch port, brightness, launcher hand-over UI <-> JS app | `kaliber/esp/lu_port_esp.c`, `board.c`, `launcher.c` | ESP-IDF 6.0.3 build - **not on hardware** |
+
+Firmware image: 2.10 MB of the 2.5 MB app partition (16 % left). The flash
+has 16 MB; growing `ota_0/ota_1` to 4 MB each is the obvious next step,
+but it moves the littlefs partition (installed apps are lost once) -
+left for Jan to decide.
+
 ## 10. Open decisions for Jan
 
+0. Enlarge the app partitions (see above)?
 1. Archive `esp-watchos` once wave C covers its WiFi/network tools?
 2. Brücke phone side: new minimal Android app, or extend the openWatchOS
    APK work from hellowatch3?

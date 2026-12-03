@@ -122,3 +122,7 @@ int gfx_text_height(int scale, const gfx_font_t *font) {
     if (scale < 1) scale = 1;
     return (font ? font->height : 8) * scale;
 }
+
+static const gfx_font_backend_t *s_backend;
+void gfx_set_font_backend(const gfx_font_backend_t *b) { s_backend = b; }
+const gfx_font_backend_t *gfx_font_backend(void) { return s_backend; }

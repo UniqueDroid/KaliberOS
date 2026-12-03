@@ -1,6 +1,6 @@
 # The board is a plain subdirectory choice: exactly one board.c is built.
 if(NOT DEFINED KALIBER_BOARD)
-    set(KALIBER_BOARD "watchy_v3")
+    set(KALIBER_BOARD "waveshare_c6_amoled")
 endif()
 
 idf_component_register(
