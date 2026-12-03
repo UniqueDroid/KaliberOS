@@ -749,6 +749,7 @@ esp_err_t kb_store_read_manifest(const char *id, kb_manifest_t *out) {
             else if (strcmp(p->valuestring, "health") == 0) out->perm_health = true;
             else if (strcmp(p->valuestring, "settings") == 0) out->perm_settings = true;
             else if (strcmp(p->valuestring, "weather") == 0) out->perm_weather = true;
+            else if (strcmp(p->valuestring, "phone") == 0) out->perm_phone = true;
         }
     }
     err = ESP_OK;

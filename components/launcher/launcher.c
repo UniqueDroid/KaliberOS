@@ -50,8 +50,14 @@
 #include "werk/werk.h"
 #include "werk_port/werk_port.h"
 #include "werk/settings.h"
+#include "werk/port.h"
 #include "luenette.h"
 #include "lu_port.h"
+#include "bruecke/bruecke.h"
+#include "bruecke/msg.h"
+#include "bruecke/kjson.h"
+#include <sys/time.h>
+#include <unistd.h>
 
 static const char *TAG = "launcher";
 
@@ -70,6 +76,7 @@ extern const js_module_def_t jw_device_module;
 extern const js_module_def_t jw_alarm_module, jw_chrono_module, jw_notify_module,
     jw_health_module, jw_settings_module, jw_weather_module, jw_i18n_module;
 extern void jw_werk_bind_app(const char *id);
+extern const js_module_def_t jw_phone_module;   /* unruh/modules/js_phone.c */
 /* Force-stops the vibration motor + cancels its auto-stop timer
  * (unruh/modules/js_device.c) - called on every engine teardown below,
  * not just a clean JS stop() call, per js-api.md §4's Vibrator safety
@@ -163,6 +170,7 @@ static bool app_boot(const char *id) {
     if (L.mf.perm_health)   js_register_module(L.eng, &jw_health_module);
     if (L.mf.perm_settings) js_register_module(L.eng, &jw_settings_module);
     if (L.mf.perm_weather)  js_register_module(L.eng, &jw_weather_module);
+    if (L.mf.perm_phone)    js_register_module(L.eng, &jw_phone_module);
     /* if (L.mf.perm_net)     js_register_module(L.eng, &jw_net_module);   */
     /* if (L.mf.perm_storage) js_register_module(L.eng, &jw_storage_module); */
 
@@ -578,6 +586,146 @@ static int werk_dispatch(void) {
     return n;
 }
 
+/* --------------------------------------------------------------- Brücke */
+
+/* Lünette's phone hooks (luenette.h) */
+int lu_platform_send(const char *channel, const char *text, unsigned len) {
+    return bruecke_send(channel, text, len) ? 1 : 0;
+}
+int lu_platform_link(void) { return (int)bruecke_state(); }
+uint32_t lu_platform_passkey(void) { return bruecke_passkey(); }
+void lu_platform_forget(void) { bruecke_forget(); }
+
+static void json_escape(char *out, size_t cap, const char *s, size_t n) {
+    size_t o = 0;
+    for (size_t i = 0; i < n && o + 7 < cap; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = (char)c; }
+        else if (c < 0x20) o += (size_t)snprintf(out + o, cap - o, "\\u%04x", c);
+        else out[o++] = (char)c;
+    }
+    out[o] = 0;
+}
+
+static void find_buzz(int pulses) {
+    const board_desc_t *b = board_get();
+    if (!b->vibrator->start) return;
+    for (int i = 0; i < pulses; i++) {
+        b->vibrator->start(); vTaskDelay(pdMS_TO_TICKS(300));
+        b->vibrator->stop();  vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+
+/* EV_BRIDGE: one reassembled message from the phone, applied here on
+ * js_task (Werk's only thread). msg.c does the Werk part; the rest -
+ * clock, apps, UI, installs - is the launcher's. */
+static void bridge_message(char *msg) {
+    br_action_t act;
+    char reply[256];
+    size_t len = strlen(msg);
+    /* "key": the phone signs packages for this watch with its HMAC key
+     * (package-signing.md). Only ever asked over the bonded, encrypted
+     * link - RX can't be written without it (gatt.c). */
+    if (!strcmp(msg, "key") || !strncmp(msg, "key ", 4)) {
+        char hex[65], k[96];
+        if (kb_store_get_hmac_key_hex(hex) == ESP_OK) {
+            snprintf(k, sizeof k, "{\"hmac\":\"%s\"}", hex);
+            bruecke_send("key", k, strlen(k));
+        }
+        return;
+    }
+    size_t rl = br_msg_apply(msg, len, werk_port_now(), &act, reply, sizeof reply);
+    if (rl) {
+        char *sp = memchr(reply, ' ', rl);
+        if (sp) { *sp = 0; bruecke_send(reply, sp + 1, rl - (size_t)(sp + 1 - reply)); }
+        else bruecke_send(reply, NULL, 0);
+    }
+    switch (act.type) {
+    case BR_ACT_SET_TIME: {
+        struct timeval tv = { .tv_sec = (time_t)act.utc };
+        settimeofday(&tv, NULL);
+        const board_desc_t *b = board_get();
+        if (b->rtc->write) b->rtc->write(act.utc);
+        werk_port_flush();          /* offset is a setting: keep it */
+        if (L.ui) lu_refresh();
+        break;
+    }
+    case BR_ACT_UPDATED:
+        if (L.ui) lu_refresh();
+        if (L.app_ok) {
+            char json[32];
+            snprintf(json, sizeof json, "{\"type\":\"%s\"}", strncmp(msg, "weather", 7) ? "notify" : "weather");
+            if (js_call_hook(L.eng, JS_HOOK_ON_EVENT, json, NULL) != JS_OK) app_fail("bridge event");
+        }
+        break;
+    case BR_ACT_APP:
+        /* app:<id> goes to that app only, and only while it runs. */
+        if (L.app_ok && !strcmp(act.id, L.mf.id) && L.mf.perm_phone) {
+            char body[420], json[460];
+            json_escape(body, sizeof body, act.text, act.text_len);
+            snprintf(json, sizeof json, "{\"type\":\"message\",\"body\":\"%s\"}", body);
+            if (js_call_hook(L.eng, JS_HOOK_ON_EVENT, json, NULL) != JS_OK) app_fail("phone message");
+        }
+        break;
+    case BR_ACT_FIND:
+        if (act.text_len >= 5 && !strncmp(act.text, "start", 5)) {
+            if (L.ui && L.state != KB_LSTATE_APP) lu_find(1);
+            find_buzz(3);
+        } else if (L.ui) {
+            lu_find(0);
+        }
+        break;
+    case BR_ACT_MUSIC:
+        if (L.ui) {
+            char title[48] = "", artist[40] = "";
+            double vol = 0;
+            bool playing = false;
+            kj_str(act.text, act.text_len, "title", title, sizeof title);
+            kj_str(act.text, act.text_len, "artist", artist, sizeof artist);
+            kj_bool(act.text, act.text_len, "playing", &playing);
+            kj_num(act.text, act.text_len, "vol", &vol);
+            lu_set_music(title, artist, playing, (int)vol);
+        }
+        break;
+    case BR_ACT_INSTALL:
+    case BR_ACT_OTA:
+        /* the sink was opened on the BLE task (gatt.c bulk_prepare);
+         * the outcome comes as EV_BRIDGE_BULK */
+        ESP_LOGI(TAG, "bridge: %s, %lu B incoming", act.type == BR_ACT_OTA ? "ota" : "install",
+                 (unsigned long)act.size);
+        break;
+    default:
+        break;
+    }
+}
+
+/* EV_BRIDGE_BULK: a transfer ended. An install goes through exactly the
+ * check net_svc's /install does (HMAC for this watch); an OTA image is
+ * already in the other slot and only needs to be made the boot one. */
+static void bridge_bulk(uint32_t arg) {
+    int kind = (int)(arg >> 1);
+    bool ok = arg & 1;
+    char r[96];
+    if (kind == 1) {
+        char id[KB_APP_ID_MAX] = "";
+        esp_err_t err = ok ? kb_store_install(BR_STAGING_PATH, id) : ESP_FAIL;
+        unlink(BR_STAGING_PATH);
+        if (err == ESP_OK) snprintf(r, sizeof r, "{\"ok\":true,\"id\":\"%s\"}", id);
+        else snprintf(r, sizeof r, "{\"ok\":false,\"error\":\"%s\"}", ok ? esp_err_to_name(err) : "transfer");
+        bruecke_send("install.result", r, strlen(r));
+        if (err == ESP_OK && L.ui) lu_refresh();
+    } else if (kind == 2) {
+        esp_err_t err = ok ? bruecke_ota_activate() : ESP_FAIL;
+        snprintf(r, sizeof r, "{\"ok\":%s}", err == ESP_OK ? "true" : "false");
+        bruecke_send("ota.result", r, strlen(r));
+        if (err == ESP_OK) {
+            werk_port_flush();
+            vTaskDelay(pdMS_TO_TICKS(1500));   /* let the answer leave */
+            esp_restart();
+        }
+    }
+}
+
 /* -------------------------------------------------------------- js_task */
 
 /* src distinguishes the synthetic post-wake event (js_task's own call,
@@ -593,6 +741,15 @@ static void dispatch(const event_t *ev, const char *src) {
     ESP_LOGI(TAG, "dispatch: type=%d arg=%lu src=%s state=%d",
              ev->type, (unsigned long)ev->arg, src, L.state);
     char json[128];
+    /* The phone link is independent of what's on screen. */
+    if (ev->type == EV_BRIDGE) { bridge_message(ev->payload); free(ev->payload); return; }
+    if (ev->type == EV_BRIDGE_STATE) {
+        /* the phone opens with "hello" (bruecke-protocol.md §5), not us */
+        if (ev->arg == BR_STATE_PASSKEY || ev->arg == BR_STATE_SECURE) kb_power_touch();
+        if (L.ui) lu_link_changed();
+        return;
+    }
+    if (ev->type == EV_BRIDGE_BULK) { bridge_bulk(ev->arg); return; }
     /* Lünette mode: LVGL reads the touch panel itself (touch_read), the
      * classified gestures are only for the JS stripe path. The two
      * buttons: PWR = back to the watch face, BOOT = sync mode
@@ -797,6 +954,11 @@ static void js_task(void *arg) {
      * here on; the native screens below are the fallback if it can't
      * start (no RAM for its draw buffer, say). */
     L.ui = lu_port_start() == ESP_OK;
+
+    /* Brücke: the phone link. After the UI so a pairing request that
+     * arrives at once has a screen to show its passkey on. */
+    br_msg_set_identity(LU_VERSION, "waveshare_c6_amoled", "KaliberOS");
+    if (bruecke_start() != ESP_OK) ESP_LOGW(TAG, "bruecke: not started");
 
     L.state = kb_launcher_state_get();
     kb_wake_cause_t wc = kb_power_wake_cause();

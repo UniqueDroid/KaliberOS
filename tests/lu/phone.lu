@@ -1,0 +1,22 @@
+# Brücke on the UI: pairing passkey over any page, the phone page,
+# music from the phone, "find my watch".
+time 2026-12-03 18:20:00
+link 1
+open phone
+expect_text Wartet auf KaliberLink
+render 30_telefon_wartet
+link 4 482913
+expect_text 482913
+render 31_kopplung_code
+link 3
+expect_text Verbunden
+open music
+music 1 60 Bohemian Rhapsody|Queen
+expect_text Queen
+render 32_musik_vom_handy
+tap 205 268
+find 1
+expect_app find
+render 33_uhr_suchen
+tap 205 392
+expect_app music

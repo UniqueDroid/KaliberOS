@@ -99,6 +99,8 @@ companion scripts work as they are).
 | `store` | both | watch: `"catalog"`, `"get <id>"`; phone: catalogue JSON | Lünette store page (openWatchOS `store.c` model) |
 | `install` | phone → watch | bulk: `.comp`, signed for this watch | same check as `net_svc /install` |
 | `ota` | phone → watch | bulk: firmware image | ESP-IDF OTA into the inactive slot |
+| `install.result` / `ota.result` | watch → phone | `{"ok":true,"id":"…"}` / `{"ok":false,"error":"…"}` | after the bulk transfer |
+| `key` | both | phone: `key`; watch: `{"hmac":"<64 hex>"}` | the device key for signing packages, bonded link only |
 | `app:<id>` | both | ≤ 200 B app text | `onEvent({type:"message", body})` / `jw.phone.send` |
 
 Unknown channels are ignored (logged), so an older watch and a newer
@@ -106,9 +108,14 @@ phone app still talk.
 
 ## 6. Security
 
-- **Pairing:** BLE LE Secure Connections, numeric comparison - the watch
-  shows the six digits in Lünette, the user confirms on both sides. Only
-  bonded phones may write to `RX`.
+- **Pairing:** BLE LE Secure Connections, passkey entry with the watch as
+  *DisplayOnly*: the watch shows a fresh random six-digit code over
+  whatever page is open (Lünette `lv_layer_top`), the user types it on the
+  phone. Numeric comparison would need a yes/no on the watch in the middle
+  of the stack's pairing callback; passkey needs no input on the watch and
+  is just as MITM-safe. `RX` requires an encrypted link
+  (`BLE_GATT_CHR_F_WRITE_ENC`), so only a bonded phone can write; bonds
+  live in NVS, "Kopplung löschen" on the watch drops them.
 - **Packages:** `install` keeps the existing per-device HMAC check
   (`package-signing.md`). The phone gets the device key once, over the
   bonded, encrypted link at pairing, instead of the user typing it off
@@ -127,7 +134,7 @@ phone app still talk.
   **never touches Werk or the engine directly**: every finished message
   goes onto the event bus (`EV_BRIDGE`, heap payload), and `js_task` applies
   it - Werk stays single-threaded (unification.md §4).
-- `jw.phone` (permission `phone.message`): `send(text)` -> `app:<id>`,
+- `jw.phone` (permission `phone`; `.oapps` `phone.message` maps to it): `send(text)` -> `app:<id>`,
   incoming text as `onEvent({type:"message", body})`, `connected()`. The
   `.oapps` shim's `send()` then maps to it instead of returning `false`.
 - Lünette: a "Verbinden" page (pairing code, connected phone, forget),
@@ -163,3 +170,23 @@ phone app still talk.
 | C3 | `app:<id>` + `jw.phone` + companion runtime | the `nuki` and `boerse` `.oapps` work through the bridge |
 | C4 | `install` bulk + store | an app is installed from the phone without WiFi |
 | C5 | `ota`, `music`, `find`, `camera`, `health` | firmware update from the phone |
+
+## 10. Status (December 2026)
+
+Watch side implemented on `feature/unification-werk`, **not yet tested on
+hardware**:
+
+| Part | Where | Tested |
+|---|---|---|
+| frames, bulk with ACK/CRC32, JSON, messages → Werk | `components/bruecke/{proto,kjson,msg,crc32}.c` | host, `tests/host/test_bruecke.c` (73 checks) |
+| NimBLE GATT server, advertising, passkey pairing, bonds | `components/bruecke/gatt.c` | builds (ESP-IDF 6.0.3, C6) |
+| install sink (staging file → `kb_store_install`), OTA sink (`esp_ota_*`) | `gatt.c`, launcher `bridge_bulk()` | builds |
+| launcher: time + RTC, apps, find, music, `key`, results | `components/launcher/launcher.c` | builds |
+| `jw.phone` + permission `phone`, `.oapps` shim `send()`/`message()` | `unruh/modules/js_phone.c`, `tools/atelier` | sims |
+| Lünette: phone page, passkey overlay, find page, music from the phone | `luenette/kaliber/lu_bridge.c` | `tests/lu/phone.lu` |
+
+Memory: static DRAM 264 KB of 452 KB with NimBLE linked in; heap left
+for NimBLE + LVGL + QuickJS has to be measured on the device (first
+hardware test). WiFi sync (BOOT button) and the bridge run side by side
+in this build - if the heap is too tight, the bridge must stop while
+sync mode runs.

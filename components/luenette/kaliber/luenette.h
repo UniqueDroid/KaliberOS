@@ -58,6 +58,21 @@ unsigned lu_platform_battery(void);          /* percent, 0 = unknown */
 /* Root folder for ow_sys files (faces/, sys/). */
 const char *lu_platform_root(void);
 
+/* Phone link (Brücke, launcher side). States as bruecke_state_t:
+ * 0 off, 1 waiting for the phone, 2 connected, 3 paired + secure,
+ * 4 pairing - show lu_platform_passkey(). */
+enum { LU_LINK_OFF, LU_LINK_ADV, LU_LINK_UP, LU_LINK_SECURE, LU_LINK_PASSKEY };
+int      lu_platform_send(const char *channel, const char *text, unsigned len);  /* 1 = sent */
+int      lu_platform_link(void);
+uint32_t lu_platform_passkey(void);
+void     lu_platform_forget(void);   /* drop the pairing */
+
+/* ------------------------------------------ the launcher tells the UI */
+
+void lu_link_changed(void);        /* link state moved: passkey overlay, status icon */
+void lu_set_music(const char *title, const char *artist, int playing, int volume);
+void lu_find(int on);              /* the phone is looking for the watch */
+
 /* ------------------------------------------------- native watch face */
 
 void lu_face_create(lv_obj_t *parent);

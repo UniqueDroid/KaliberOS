@@ -68,6 +68,17 @@ int lu_js_apps(lu_js_app_t *out, int max) {
     return n;
 }
 void lu_open_js(const char *id) { printf("  [launcher: start Complication %s]\n", id); }
+/* Brücke stand-in: "link <state> [passkey]" in a .lu script sets it. */
+int sim_link = 0;
+uint32_t sim_passkey = 0;
+int lu_platform_send(const char *ch, const char *t, unsigned n) {
+    if (sim_link != LU_LINK_SECURE) return 0;
+    printf("  [phone <- %s %.*s]\n", ch, (int)n, t);
+    return 1;
+}
+int lu_platform_link(void) { return sim_link; }
+uint32_t lu_platform_passkey(void) { return sim_passkey; }
+void lu_platform_forget(void) { printf("  [bruecke: bonds cleared]\n"); sim_link = LU_LINK_ADV; }
 void lu_platform_vibrate(unsigned ms) { printf("  [vibrate %u ms]\n", ms); }
 void lu_platform_brightness(unsigned p) { printf("  [brightness %u%%]\n", p); }
 unsigned lu_platform_battery(void) { return 80; }
@@ -208,6 +219,9 @@ static void line(char *p) {
         if (!ok) { printf("  FAIL: set\n"); fails++; }
     } else if (sscanf(p, "alarm %d %d %d %255[^\n]", &x, &y, &z, a) >= 3) werk_alarm_add(x, y, (uint8_t)z, a);
     else if (sscanf(p, "timer %d", &x) == 1) werk_timer_start((uint64_t)x * 1000, werk_port_now_ms());
+    else if (sscanf(p, "link %d %d", &x, &y) >= 1) { sim_link = x; sim_passkey = (uint32_t)(x == LU_LINK_PASSKEY ? y : 0); lu_link_changed(); run(200); }
+    else if (sscanf(p, "music %d %d %255[^|]|%255[^\n]", &x, &y, a, b) == 4) { lu_set_music(a, b, x, y); run(100); }
+    else if (sscanf(p, "find %d", &x) == 1) { lu_find(x); run(200); }
     else if (strncmp(p, "expect_text ", 12) == 0) {
         if (find_any(p + 12)) printf("  ok\n"); else { printf("  FAIL: \"%s\" not shown\n", p + 12); fails++; }
     } else if (sscanf(p, "expect_app %255s", a) == 1) {

@@ -173,7 +173,7 @@ static const struct { const char *symbol, *name; uint32_t colour; } CTL[6] = {
 static void ctl_toggle(lv_event_t *e) {
     intptr_t i = (intptr_t)lv_event_get_user_data(e);
     ow_settings *s = ow_settings_get();
-    if (i == 0) st->bluetooth_on ^= 1;
+    if (i == 0) { ow_app_open(ow_app_find("phone"), 0); return; }   /* the link is the phone page's */
     if (i == 1) s->dnd ^= 1;
     if (i == 2) s->aod ^= 1;
     if (i == 3) { ow_app_open(ow_app_find("lamp"), 0); return; }

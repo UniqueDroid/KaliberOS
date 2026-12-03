@@ -44,9 +44,9 @@ void ow_app_tick(void) { if (depth && stack[depth - 1].app->tick) stack[depth - 
 /* KaliberOS: no app store yet (needs the phone bridge, unification.md §6);
  * "Meine Apps" lists installed Complications (kaliber/lu_jsapps.c). */
 extern const ow_app ow_app_stopwatch, ow_app_timer, ow_app_alarm, ow_app_lamp, ow_app_settings, ow_app_faces,
-    ow_app_weather, ow_app_music, ow_app_heart, ow_app_jsapps, ow_app_notes;
+    ow_app_weather, ow_app_music, ow_app_heart, ow_app_jsapps, ow_app_notes, ow_app_phone;
 static const ow_app *const BUILTIN[] = { &ow_app_heart, &ow_app_weather, &ow_app_music, &ow_app_stopwatch, &ow_app_timer,
-                                         &ow_app_alarm, &ow_app_notes, &ow_app_lamp, &ow_app_faces, &ow_app_jsapps,
+                                         &ow_app_alarm, &ow_app_notes, &ow_app_phone, &ow_app_lamp, &ow_app_faces, &ow_app_jsapps,
                                          &ow_app_settings };
 
 const ow_app *const *ow_app_builtin(unsigned *count) { *count = sizeof BUILTIN / sizeof BUILTIN[0]; return BUILTIN; }

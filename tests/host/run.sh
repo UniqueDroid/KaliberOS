@@ -23,3 +23,10 @@ if [ -f "$ROOT/tests/host/test_gfx.c" ]; then
         -lm -o "$OUT/test_gfx"
     "$OUT/test_gfx"
 fi
+
+echo "== bruecke"
+gcc $CFLAGS -I "$ROOT/components/bruecke/include" -I "$ROOT/components/werk/include" \
+    "$ROOT/tests/host/test_bruecke.c" "$ROOT"/components/bruecke/proto.c "$ROOT"/components/bruecke/kjson.c \
+    "$ROOT"/components/bruecke/msg.c "$ROOT"/components/bruecke/crc32.c "$ROOT"/components/werk/*.c \
+    -o "$OUT/test_bruecke"
+"$OUT/test_bruecke"

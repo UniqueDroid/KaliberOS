@@ -1,7 +1,11 @@
 # Name,     Type, SubType,  Offset,   Size,  Flags
+# 16 MB flash (Waveshare ESP32-C6-Touch-AMOLED-2.06). App slots grew from
+# 2.5 MB to 4 MB on 2026-12-03 (the LVGL UI + fonts brought the image to
+# 2.1 MB); the littlefs partition moved with them, so the first flash of
+# this layout needs `idf.py erase-flash` and installed apps are pushed again.
 nvs,        data, nvs,      0x9000,   24K,
 otadata,    data, ota,      0xf000,   8K,
 phy_init,   data, phy,      0x11000,  4K,
-ota_0,      app,  ota_0,    0x20000,  2560K,
-ota_1,      app,  ota_1,    ,         2560K,
-apps,       data, littlefs, ,         2M,
+ota_0,      app,  ota_0,    0x20000,  4M,
+ota_1,      app,  ota_1,    ,         4M,
+apps,       data, littlefs, ,         6M,

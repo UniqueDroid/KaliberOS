@@ -32,6 +32,7 @@
 static char s_app_id[WERK_ID_MAX];
 
 void jw_werk_bind_app(const char *id) { werk_strlcpy(s_app_id, id ? id : "", sizeof s_app_id); }
+const char *jw_werk_app_id(void) { return s_app_id; }
 
 static bool is_system(void) { return strncmp(s_app_id, SYSTEM_PREFIX, strlen(SYSTEM_PREFIX)) == 0; }
 

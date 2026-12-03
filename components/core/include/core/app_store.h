@@ -52,6 +52,7 @@ typedef struct {
     bool          perm_health;
     bool          perm_settings;
     bool          perm_weather;
+    bool          perm_phone;      /* jw.phone: messages with its own companion */
     /* entry file for the engine this board runs, resolved at load time */
     char          entry[32];
 } kb_manifest_t;

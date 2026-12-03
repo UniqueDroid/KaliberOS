@@ -11,9 +11,9 @@
  *   setTimer(ms) + tick()           -> setInterval
  *   vibrate(ms)                     -> jw.device Vibrator (10..2000 ms)
  *   save(text) / load()             -> app state (onSuspend/onResume)
- *   send(text)                      -> false: no phone bridge yet, which
+ *   send(text) / message(text)      -> jw.phone over the Brücke (KaliberLink);
+ *                                      false without a connection, which
  *                                      openWatchOS apps already handle
- *                                      ("Handy nicht verbunden")
  *   draw() / tap(x,y)               -> onRender / onEvent "tap"
  *
  * The importer wraps the app's own code in __oapps_main(), which runs in
@@ -94,12 +94,17 @@ function setTimer(ms) { __kb.setTimer(ms); }
 function vibrate(ms) { __kb.vibrate(ms); }
 function save(s) { return __kb.save(s); }
 function load() { return __kb.load(); }
-function send(s) { return false; }
+function send(s) { return jw.phone ? jw.phone.send(String(s)) : false; }
 
 App({
   onInit: function () { __kb.hooks = __oapps_main(); },
   onResume: function (st) { __kb.restore(st && st.store); __kb.hooks = __oapps_main(); },
   onEvent: function (ev) {
+    if (ev.type === 'message' && __kb.hooks.message) {
+      __kb.hooks.message(String(ev.body));
+      jw.ui.invalidate();
+      return;
+    }
     if (ev.type === 'tap' && __kb.hooks.tap) {
       __kb.hooks.tap(Math.floor(ev.x / __kb.SX), Math.floor(ev.y / __kb.SY));
       jw.ui.invalidate();

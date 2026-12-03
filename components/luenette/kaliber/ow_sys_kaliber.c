@@ -108,5 +108,5 @@ int ow_sys_list(const char *rel, void (*fn)(const char *, int, void *), void *us
 
 /* No phone bridge yet (unification.md §6): every app already handles
  * "not connected" (weather shows its last data, music its hint). */
-int ow_sys_send(const char *channel, const char *text, unsigned len) { (void)channel; (void)text; (void)len; return 0; }
-int ow_sys_connected(void) { return 0; }
+int ow_sys_send(const char *channel, const char *text, unsigned len) { return lu_platform_send(channel, text, len); }
+int ow_sys_connected(void) { return lu_platform_link() == LU_LINK_SECURE; }

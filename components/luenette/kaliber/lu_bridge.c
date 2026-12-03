@@ -45,6 +45,7 @@ static void fill_state(void) {
     v->heart = werk_health_last_hr();
     v->unread = (uint8_t)werk_notify_unread();
     v->lang = strcmp(werk_settings()->language, "de") != 0;
+    S.bluetooth_on = lu_platform_link() == LU_LINK_SECURE;
 
     const werk_weather_t *w = werk_weather();
     ow_weather *ow = &S.weather;
@@ -215,6 +216,116 @@ static void jsapps_open(lv_obj_t *scr, const char *arg) {
     LV_UNUSED(hint);
 }
 const ow_app ow_app_jsapps = { "jsapps", "Meine Apps", OW_ICON_CODE, OW_BLUE, jsapps_open, 0, 0 };
+
+/* ------------------------------------------------------ phone link */
+
+static const char *link_text(int st) {
+    switch (st) {
+    case LU_LINK_ADV:     return "Wartet auf KaliberLink";
+    case LU_LINK_UP:      return "Verbindet …";
+    case LU_LINK_SECURE:  return "Verbunden";
+    case LU_LINK_PASSKEY: return "Kopplung läuft";
+    default:              return "Aus";
+    }
+}
+
+static lv_obj_t *phone_state;
+static int s_link_shown = -1;
+
+static void on_forget(lv_event_t *e) {
+    LV_UNUSED(e);
+    lu_platform_forget();
+    lv_label_set_text(phone_state, link_text(lu_platform_link()));
+}
+
+static void phone_open(lv_obj_t *scr, const char *arg) {
+    LV_UNUSED(arg);
+    lv_obj_t *box = ow_page(scr, "Telefon", OW_BLUE);
+    lv_obj_t *ic = ow_round_icon(box, 96, OW_BLUE, LV_SYMBOL_BLUETOOTH);
+    LV_UNUSED(ic);
+    phone_state = ow_label(box, &ow_font_28, 0xFFFFFF, link_text(lu_platform_link()));
+    lv_obj_t *h = ow_label(box, &ow_font_20, OW_GREY,
+                           "KaliberLink auf dem Handy öffnen und \"KaliberOS\" wählen. "
+                           "Die Uhr zeigt dann einen Code zum Eintippen.");
+    lv_obj_set_width(h, OW_W - 64);
+    lv_label_set_long_mode(h, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_text_align(h, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *f = ow_row(box, LV_SYMBOL_TRASH, OW_RED, "Kopplung löschen", 0);
+    lv_obj_add_event_cb(f, on_forget, LV_EVENT_SHORT_CLICKED, 0);
+}
+
+static void phone_tick(void) {
+    static int last = -1;
+    int st = lu_platform_link();
+    if (phone_state && ow_app_top() == ow_app_find("phone") && st != last)
+        lv_label_set_text(phone_state, link_text(st));
+    last = st;
+}
+
+const ow_app ow_app_phone = { "phone", "Telefon", OW_ICON_PHONE, OW_BLUE, phone_open, phone_tick, 0 };
+
+/* Passkey: on lv_layer_top, above whatever page is open - pairing comes
+ * from the phone, the user can be anywhere on the watch. */
+static lv_obj_t *s_pk;
+
+void lu_link_changed(void) {
+    int st = lu_platform_link();
+    if (st == s_link_shown) return;
+    s_link_shown = st;
+    if (s_pk) { lv_obj_delete(s_pk); s_pk = NULL; }
+    if (st == LU_LINK_PASSKEY) {
+        s_pk = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(s_pk);
+        lv_obj_set_size(s_pk, LV_PCT(100), LV_PCT(100));
+        lv_obj_set_style_bg_opa(s_pk, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(s_pk, lv_color_black(), 0);
+        lv_obj_t *i = ow_round_icon(s_pk, 96, OW_BLUE, LV_SYMBOL_BLUETOOTH);
+        lv_obj_align(i, LV_ALIGN_TOP_MID, 0, 40);
+        lv_obj_t *t = ow_label(s_pk, &ow_font_28, 0xFFFFFF, "Mit Handy koppeln");
+        lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 160);
+        lv_obj_t *k = ow_label(s_pk, &ow_font_64, OW_BLUE, "");
+        lv_label_set_text_fmt(k, "%06lu", (unsigned long)lu_platform_passkey());
+        lv_obj_align(k, LV_ALIGN_TOP_MID, 0, 220);
+        lv_obj_t *h = ow_label(s_pk, &ow_font_20, OW_GREY, "Diesen Code in KaliberLink eingeben");
+        lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 320);
+    }
+    S.bluetooth_on = st == LU_LINK_SECURE;
+    phone_tick();
+    ow_ui_update();
+}
+
+void lu_set_music(const char *title, const char *artist, int playing, int volume) {
+    ow_music *m = &S.music;
+    snprintf(m->title, sizeof m->title, "%s", title ? title : "");
+    snprintf(m->artist, sizeof m->artist, "%s", artist ? artist : "");
+    m->playing = playing != 0;
+    m->volume = (uint8_t)(volume < 0 ? 0 : volume > 100 ? 100 : volume);
+    const ow_app *mu = ow_app_find("music");
+    if (ow_app_top() == mu) { ow_app_back(); ow_app_open(mu, 0); }   /* redraw with the new track */
+}
+
+/* "Find my watch": a full page with a stop button; the launcher buzzes. */
+static void on_found(lv_event_t *e) {
+    LV_UNUSED(e);
+    lu_platform_send("find", "stop", 4);
+    ow_app_back();
+}
+
+static void find_open(lv_obj_t *scr, const char *arg) {
+    LV_UNUSED(arg);
+    lv_obj_t *ic = ow_round_icon(scr, 120, OW_GREEN, OW_ICON_PHONE);
+    lv_obj_align(ic, LV_ALIGN_TOP_MID, 0, 60);
+    lv_obj_t *t = ow_label(scr, &ow_font_28, 0xFFFFFF, "Uhr wird gesucht");
+    lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 210);
+    lv_obj_t *b = ow_button(scr, 120, OW_GREEN, LV_SYMBOL_OK, on_found, 0);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 0, -50);
+}
+static const ow_app find_app = { "find", "Suchen", OW_ICON_PHONE, OW_GREEN, find_open, 0, 0 };
+
+void lu_find(int on) {
+    if (on && ow_app_top() != &find_app) ow_app_open(&find_app, 0);
+    if (!on && ow_app_top() == &find_app) ow_app_back();
+}
 
 void lu_show_menu(void) {
     while (ow_app_depth()) ow_app_back();

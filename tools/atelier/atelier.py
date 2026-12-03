@@ -60,7 +60,7 @@ ABI_VERSION = 1
 REQUIRED_MANIFEST = ("id", "version", "type")
 # Every name the firmware maps to a module (app_store.c). An unknown name
 # is a typo that would silently leave the module missing at runtime.
-KNOWN_PERMISSIONS = {"net", "storage", "sensors", "device",
+KNOWN_PERMISSIONS = {"net", "storage", "sensors", "device", "phone",
                      "alarm", "chrono", "notify", "health", "settings", "weather"}
 SYSTEM_PREFIX = "kaliber.system."
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -254,7 +254,7 @@ def cmd_push(args: argparse.Namespace) -> None:
 # the shim covers it without a module). Anything not listed is rejected.
 OAPPS_PERMISSIONS = {
     "time": None, "timer": None, "storage": None, "keepawake": None,
-    "phone.message": None,          # send() answers false: no bridge yet
+    "phone.message": "phone",       # jw.phone over the Brücke (KaliberLink)
     "vibrate": "device", "battery": "sensors",
     "sensor.steps": "health", "sensor.heart": "health", "notify": "notify",
 }
@@ -318,7 +318,8 @@ def cmd_import_oapps(args: argparse.Namespace) -> None:
         f.write(body)
         f.write("\nreturn { draw: typeof draw === 'function' ? draw : null,\n"
                 "         tap: typeof tap === 'function' ? tap : null,\n"
-                "         tick: typeof tick === 'function' ? tick : null };\n}\n")
+                "         tick: typeof tick === 'function' ? tick : null,\n"
+                "         message: typeof message === 'function' ? message : null };\n}\n")
     manifest = {
         "id": app["id"], "version": meta["version"], "type": "app", "name": meta["name"],
         "permissions": sorted(perms), "include": ["oapps_meta.js", "oapps_shim.js"],
