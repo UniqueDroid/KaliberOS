@@ -18,7 +18,7 @@
 #include "werk/werk.h"
 #include "../owf/owf.h"
 
-#define LU_VERSION "0.2.0"
+#define LU_VERSION "0.3.0-beta.1"
 #ifndef LU_BOARD
 #define LU_BOARD "ESP32-C6 AMOLED"
 #endif
