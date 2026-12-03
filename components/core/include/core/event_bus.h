@@ -41,6 +41,11 @@ typedef enum {
     EV_LOW_BATTERY,
     EV_IDLE_TIMEOUT,    /* power manager requests suspend                    */
     EV_SHUTDOWN,
+    /* Brücke (components/bruecke, docs/concept/bruecke-protocol.md): the
+     * BLE task only posts, js_task applies - Werk stays single-threaded. */
+    EV_BRIDGE,          /* payload = char* message "<channel> <payload>", NUL-terminated */
+    EV_BRIDGE_STATE,    /* arg = bruecke_state_t                             */
+    EV_BRIDGE_BULK,     /* arg = (kind << 1) | ok, kind: 1 install, 2 ota     */
 } event_type_t;
 
 typedef struct {

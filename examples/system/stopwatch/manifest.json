@@ -1,0 +1,8 @@
+{
+  "id": "kaliber.system.stopwatch",
+  "version": "1.0.0",
+  "type": "app",
+  "name": "Stopwatch",
+  "permissions": ["chrono"],
+  "include": ["../_kit/kit.js"]
+}

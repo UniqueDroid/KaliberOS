@@ -47,6 +47,17 @@
 #include "gfx/native_screens.h"
 #include "net_svc/net_svc.h"
 #include "cadran/cadran.h"
+#include "werk/werk.h"
+#include "werk_port/werk_port.h"
+#include "werk/settings.h"
+#include "werk/port.h"
+#include "luenette.h"
+#include "lu_port.h"
+#include "bruecke/bruecke.h"
+#include "bruecke/msg.h"
+#include "bruecke/kjson.h"
+#include <sys/time.h>
+#include <unistd.h>
 
 static const char *TAG = "launcher";
 
@@ -61,6 +72,11 @@ extern esp_err_t js_watchface_build(const board_desc_t *board, uint8_t **out_buf
 
 extern const js_module_def_t jw_sensors_module;
 extern const js_module_def_t jw_device_module;
+/* Werk facades (unruh/modules/js_werk.c, docs/concept/unification.md §5) */
+extern const js_module_def_t jw_alarm_module, jw_chrono_module, jw_notify_module,
+    jw_health_module, jw_settings_module, jw_weather_module, jw_i18n_module;
+extern void jw_werk_bind_app(const char *id);
+extern const js_module_def_t jw_phone_module;   /* unruh/modules/js_phone.c */
 /* Force-stops the vibration motor + cancels its auto-stop timer
  * (unruh/modules/js_device.c) - called on every engine teardown below,
  * not just a clean JS stop() call, per js-api.md §4's Vibrator safety
@@ -85,6 +101,11 @@ typedef struct {
     char                  app_id[KB_APP_ID_MAX];
     bool                  app_ok;
     kb_launcher_state_t   state;
+    /* Lünette (LVGL) owns the panel in WATCHFACE/MENU; the JS stripe
+     * renderer only while a Complication runs (APP). false = the UI
+     * didn't come up, the native fallback screens below stay in use. */
+    bool                  ui;
+    char                  pending_js[KB_APP_ID_MAX];
 } launcher_t;
 
 static launcher_t L;
@@ -139,6 +160,17 @@ static bool app_boot(const char *id) {
     js_register_module(L.eng, &jw_watchface_module);
     if (L.mf.perm_sensors) js_register_module(L.eng, &jw_sensors_module);
     if (L.mf.perm_device)  js_register_module(L.eng, &jw_device_module);
+    /* Werk facades: bind the id first - js_werk.c decides from it whether
+     * the system-only functions (kaliber.system.*) exist in this context. */
+    jw_werk_bind_app(L.mf.id);
+    js_register_module(L.eng, &jw_i18n_module);   /* jw.i18n + jw.clock, no permission */
+    if (L.mf.perm_alarm)    js_register_module(L.eng, &jw_alarm_module);
+    if (L.mf.perm_chrono)   js_register_module(L.eng, &jw_chrono_module);
+    if (L.mf.perm_notify)   js_register_module(L.eng, &jw_notify_module);
+    if (L.mf.perm_health)   js_register_module(L.eng, &jw_health_module);
+    if (L.mf.perm_settings) js_register_module(L.eng, &jw_settings_module);
+    if (L.mf.perm_weather)  js_register_module(L.eng, &jw_weather_module);
+    if (L.mf.perm_phone)    js_register_module(L.eng, &jw_phone_module);
     /* if (L.mf.perm_net)     js_register_module(L.eng, &jw_net_module);   */
     /* if (L.mf.perm_storage) js_register_module(L.eng, &jw_storage_module); */
 
@@ -359,9 +391,15 @@ static void render_current_face(void) {
 }
 
 static void enter_watchface(void) {
+    bool was_app = L.state == KB_LSTATE_APP;
     teardown_engine_if_running();
     L.state = KB_LSTATE_WATCHFACE;
     kb_launcher_state_set(L.state);
+    if (L.ui) {
+        if (was_app) lu_port_resume();   /* the panel was the JS renderer's */
+        lu_home();
+        return;
+    }
     render_current_face();
 }
 
@@ -369,7 +407,54 @@ static void enter_menu(void) {
     teardown_engine_if_running();
     L.state = KB_LSTATE_MENU;
     kb_launcher_state_set(L.state);
+    if (L.ui) { lu_show_menu(); return; }
     draw_menu_placeholder();
+}
+
+/* ------------------------------------------- Lünette platform hooks */
+
+/* Installed Complications of type app, for "Meine Apps" and the pinned
+ * rows of the app list. The manifest has no display name yet - the last
+ * segment of the id stands in, capitalized. */
+int lu_js_apps(lu_js_app_t *out, int max) {
+    static const uint32_t PALETTE[] = { 0xFF375F, 0xFF9F0A, 0x30D158, 0x0A84FF, 0xBF5AF2, 0x64D2FF };
+    char (*ids)[KB_APP_ID_MAX] = malloc(sizeof(*ids) * LU_JS_APPS_MAX);   /* 1 KB: heap, not stack */
+    if (!ids) return 0;
+    int n = kb_store_list(ids, LU_JS_APPS_MAX), k = 0;
+    for (int i = 0; i < n && k < max; i++) {
+        kb_manifest_t mf;
+        if (kb_store_read_manifest(ids[i], &mf) != ESP_OK || mf.type != KB_APP_APP) continue;
+        if (ids[i][0] == '.') continue;   /* reserved (selftest) packages */
+        lu_js_app_t *a = &out[k];
+        strlcpy(a->id, ids[i], sizeof a->id);
+        const char *dot = strrchr(ids[i], '.');
+        strlcpy(a->name, dot ? dot + 1 : ids[i], sizeof a->name);
+        if (a->name[0] >= 'a' && a->name[0] <= 'z') a->name[0] = (char)(a->name[0] - 32);
+        a->colour = PALETTE[k % (sizeof PALETTE / sizeof PALETTE[0])];
+        a->pinned = werk_settings_pin_slot(ids[i]) >= 0;
+        k++;
+    }
+    free(ids);
+    return k;
+}
+
+/* Called from inside an LVGL event: only noted here, started by the
+ * loop once lv_timer_handler() has returned. */
+void lu_open_js(const char *id) { strlcpy(L.pending_js, id, sizeof L.pending_js); }
+
+static void start_pending_js(void) {
+    char id[KB_APP_ID_MAX];
+    strlcpy(id, L.pending_js, sizeof id);
+    L.pending_js[0] = '\0';
+    L.state = KB_LSTATE_APP;
+    kb_launcher_state_set(L.state);
+    if (!app_boot(id)) {
+        ESP_LOGW(TAG, "'%s' did not start", id);
+        enter_watchface();
+        return;
+    }
+    /* first frame of the app replaces the UI's last frame completely */
+    jw_ui_take_dirty();
 }
 
 /* Placeholder for real menu navigation (§3) - "the single available
@@ -436,7 +521,10 @@ static void app_render_if_dirty(void) {
          * so it costs no extra refresh. WATCHFACE state doesn't get one
          * - once a real watchface is installed this is meant to look
          * like a normal watchface, not a debug build. */
-        if (L.state == KB_LSTATE_APP) {
+        /* Bring-up label - not over the system Complications, which
+         * carry their own title and an action bar exactly where this
+         * label would land. */
+        if (L.state == KB_LSTATE_APP && strncmp(L.app_id, "kaliber.system.", 15) != 0) {
             gfx_screens_draw_app_label(&ctx, L.app_id);
         }
         if (jw_ui_take_dirty()) {
@@ -458,7 +546,190 @@ static void app_suspend_and_sleep(void) {
     kb_launcher_state_set(L.state);
     if (was_app) draw_wake_check_screen("IDLE: APP->FACE OK");
     teardown_engine_if_running();
+    werk_port_flush();     /* alarms/settings/steps survive the sleep */
     kb_power_deep_sleep(); /* no return */
+}
+
+/* Werk events (alarm rang, countdown finished, day rollover, goal) go to
+ * the running app as onEvent JSON, and an alarm or timer always buzzes,
+ * whatever is on screen. The full-screen system overlay that also shows
+ * them outside their own app is wave B (unification.md §8). */
+static int werk_dispatch(void) {
+    werk_event_t ev[8];
+    int n = werk_port_poll(ev, 8);
+    for (int i = 0; i < n; i++) {
+        ESP_LOGI(TAG, "werk: %s %d", werk_event_name(ev[i].type), ev[i].id);
+        if (ev[i].type == WERK_EV_ALARM || ev[i].type == WERK_EV_TIMER_DONE) {
+            const board_desc_t *b = board_get();
+            if (b->vibrator->start) b->vibrator->start();   /* stopped below */
+        }
+        if (L.app_ok) {
+            char json[64];
+            snprintf(json, sizeof json, "{\"type\":\"%s\",\"id\":%d}",
+                     werk_event_name(ev[i].type), ev[i].id);
+            if (js_call_hook(L.eng, JS_HOOK_ON_EVENT, json, NULL) != JS_OK) app_fail("werk event");
+        }
+        if (L.ui) {
+            /* A ringing alarm always comes to the front - out of a JS
+             * Complication too. Everything else reaches the UI when it
+             * is showing. */
+            if (ev[i].type == WERK_EV_ALARM && L.state == KB_LSTATE_APP) enter_watchface();
+            if (L.state != KB_LSTATE_APP) lu_werk_event(&ev[i]);
+        }
+    }
+    if (n) {
+        /* A fixed short buzz from the launcher itself - an app that wants
+         * a pattern uses jw.device, under its own safety ceiling. */
+        const board_desc_t *b = board_get();
+        if (b->vibrator->stop) { vTaskDelay(pdMS_TO_TICKS(400)); b->vibrator->stop(); }
+    }
+    return n;
+}
+
+/* --------------------------------------------------------------- Brücke */
+
+/* Lünette's phone hooks (luenette.h) */
+int lu_platform_send(const char *channel, const char *text, unsigned len) {
+    return bruecke_send(channel, text, len) ? 1 : 0;
+}
+int lu_platform_link(void) { return (int)bruecke_state(); }
+uint32_t lu_platform_passkey(void) { return bruecke_passkey(); }
+void lu_platform_forget(void) { bruecke_forget(); }
+
+static void json_escape(char *out, size_t cap, const char *s, size_t n) {
+    size_t o = 0;
+    for (size_t i = 0; i < n && o + 7 < cap; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') { out[o++] = '\\'; out[o++] = (char)c; }
+        else if (c < 0x20) o += (size_t)snprintf(out + o, cap - o, "\\u%04x", c);
+        else out[o++] = (char)c;
+    }
+    out[o] = 0;
+}
+
+static void find_buzz(int pulses) {
+    const board_desc_t *b = board_get();
+    if (!b->vibrator->start) return;
+    for (int i = 0; i < pulses; i++) {
+        b->vibrator->start(); vTaskDelay(pdMS_TO_TICKS(300));
+        b->vibrator->stop();  vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+
+/* EV_BRIDGE: one reassembled message from the phone, applied here on
+ * js_task (Werk's only thread). msg.c does the Werk part; the rest -
+ * clock, apps, UI, installs - is the launcher's. */
+static void bridge_message(char *msg) {
+    br_action_t act;
+    char reply[256];
+    size_t len = strlen(msg);
+    /* "key": the phone signs packages for this watch with its HMAC key
+     * (package-signing.md). Only ever asked over the bonded, encrypted
+     * link - RX can't be written without it (gatt.c). */
+    if (!strcmp(msg, "key") || !strncmp(msg, "key ", 4)) {
+        char hex[65], k[96];
+        if (kb_store_get_hmac_key_hex(hex) == ESP_OK) {
+            snprintf(k, sizeof k, "{\"hmac\":\"%s\"}", hex);
+            bruecke_send("key", k, strlen(k));
+        }
+        return;
+    }
+    size_t rl = br_msg_apply(msg, len, werk_port_now(), &act, reply, sizeof reply);
+    if (rl) {
+        char *sp = memchr(reply, ' ', rl);
+        if (sp) { *sp = 0; bruecke_send(reply, sp + 1, rl - (size_t)(sp + 1 - reply)); }
+        else bruecke_send(reply, NULL, 0);
+    }
+    /* After the phone's hello: today's activity for its history. */
+    if (rl && !strncmp(msg, "hello", 5)) {
+        rl = br_msg_health(reply, sizeof reply, werk_port_now());
+        char *sp = rl ? memchr(reply, ' ', rl) : NULL;
+        if (sp) { *sp = 0; bruecke_send(reply, sp + 1, rl - (size_t)(sp + 1 - reply)); }
+    }
+    switch (act.type) {
+    case BR_ACT_SET_TIME: {
+        struct timeval tv = { .tv_sec = (time_t)act.utc };
+        settimeofday(&tv, NULL);
+        const board_desc_t *b = board_get();
+        if (b->rtc->write) b->rtc->write(act.utc);
+        werk_port_flush();          /* offset is a setting: keep it */
+        if (L.ui) lu_refresh();
+        break;
+    }
+    case BR_ACT_UPDATED:
+        if (L.ui) lu_refresh();
+        if (L.app_ok) {
+            char json[32];
+            snprintf(json, sizeof json, "{\"type\":\"%s\"}", strncmp(msg, "weather", 7) ? "notify" : "weather");
+            if (js_call_hook(L.eng, JS_HOOK_ON_EVENT, json, NULL) != JS_OK) app_fail("bridge event");
+        }
+        break;
+    case BR_ACT_APP:
+        /* app:<id> goes to that app only, and only while it runs. */
+        if (L.app_ok && !strcmp(act.id, L.mf.id) && L.mf.perm_phone) {
+            char body[420], json[460];
+            json_escape(body, sizeof body, act.text, act.text_len);
+            snprintf(json, sizeof json, "{\"type\":\"message\",\"body\":\"%s\"}", body);
+            if (js_call_hook(L.eng, JS_HOOK_ON_EVENT, json, NULL) != JS_OK) app_fail("phone message");
+        }
+        break;
+    case BR_ACT_FIND:
+        if (act.text_len >= 5 && !strncmp(act.text, "start", 5)) {
+            if (L.ui && L.state != KB_LSTATE_APP) lu_find(1);
+            find_buzz(3);
+        } else if (L.ui) {
+            lu_find(0);
+        }
+        break;
+    case BR_ACT_MUSIC:
+        if (L.ui) {
+            char title[48] = "", artist[40] = "";
+            double vol = 0;
+            bool playing = false;
+            kj_str(act.text, act.text_len, "title", title, sizeof title);
+            kj_str(act.text, act.text_len, "artist", artist, sizeof artist);
+            kj_bool(act.text, act.text_len, "playing", &playing);
+            kj_num(act.text, act.text_len, "vol", &vol);
+            lu_set_music(title, artist, playing, (int)vol);
+        }
+        break;
+    case BR_ACT_INSTALL:
+    case BR_ACT_OTA:
+        /* the sink was opened on the BLE task (gatt.c bulk_prepare);
+         * the outcome comes as EV_BRIDGE_BULK */
+        ESP_LOGI(TAG, "bridge: %s, %lu B incoming", act.type == BR_ACT_OTA ? "ota" : "install",
+                 (unsigned long)act.size);
+        break;
+    default:
+        break;
+    }
+}
+
+/* EV_BRIDGE_BULK: a transfer ended. An install goes through exactly the
+ * check net_svc's /install does (HMAC for this watch); an OTA image is
+ * already in the other slot and only needs to be made the boot one. */
+static void bridge_bulk(uint32_t arg) {
+    int kind = (int)(arg >> 1);
+    bool ok = arg & 1;
+    char r[96];
+    if (kind == 1) {
+        char id[KB_APP_ID_MAX] = "";
+        esp_err_t err = ok ? kb_store_install(BR_STAGING_PATH, id) : ESP_FAIL;
+        unlink(BR_STAGING_PATH);
+        if (err == ESP_OK) snprintf(r, sizeof r, "{\"ok\":true,\"id\":\"%s\"}", id);
+        else snprintf(r, sizeof r, "{\"ok\":false,\"error\":\"%s\"}", ok ? esp_err_to_name(err) : "transfer");
+        bruecke_send("install.result", r, strlen(r));
+        if (err == ESP_OK && L.ui) lu_refresh();
+    } else if (kind == 2) {
+        esp_err_t err = ok ? bruecke_ota_activate() : ESP_FAIL;
+        snprintf(r, sizeof r, "{\"ok\":%s}", err == ESP_OK ? "true" : "false");
+        bruecke_send("ota.result", r, strlen(r));
+        if (err == ESP_OK) {
+            werk_port_flush();
+            vTaskDelay(pdMS_TO_TICKS(1500));   /* let the answer leave */
+            esp_restart();
+        }
+    }
 }
 
 /* -------------------------------------------------------------- js_task */
@@ -476,6 +747,36 @@ static void dispatch(const event_t *ev, const char *src) {
     ESP_LOGI(TAG, "dispatch: type=%d arg=%lu src=%s state=%d",
              ev->type, (unsigned long)ev->arg, src, L.state);
     char json[128];
+    /* The phone link is independent of what's on screen. */
+    if (ev->type == EV_BRIDGE) { bridge_message(ev->payload); free(ev->payload); return; }
+    if (ev->type == EV_BRIDGE_STATE) {
+        /* the phone opens with "hello" (bruecke-protocol.md §5), not us */
+        if (ev->arg == BR_STATE_PASSKEY || ev->arg == BR_STATE_SECURE) kb_power_touch();
+        if (L.ui) lu_link_changed();
+        return;
+    }
+    if (ev->type == EV_BRIDGE_BULK) { bridge_bulk(ev->arg); return; }
+    /* Lünette mode: LVGL reads the touch panel itself (touch_read), the
+     * classified gestures are only for the JS stripe path. The two
+     * buttons: PWR = back to the watch face, BOOT = sync mode
+     * (atelier push needs a way in without the old native menu). */
+    if (L.ui && L.state != KB_LSTATE_APP) {
+        if (ev->type == EV_TOUCH_TAP || ev->type == EV_TOUCH_SWIPE) { kb_power_touch(); return; }
+        if (ev->type == EV_BUTTON) {
+            kb_power_touch();
+            if (ev->arg == KB_BTN_BACK) { lu_home(); return; }
+            if (ev->arg == KB_BTN_DOWN) {
+                kb_power_pause();
+                kb_net_svc_run_sync_mode();
+                kb_power_touch();
+                lu_port_resume();
+                return;
+            }
+            return;
+        }
+        if (ev->type == EV_IDLE_TIMEOUT) { if (L.state != KB_LSTATE_WATCHFACE) enter_watchface(); else lu_home(); return; }
+        if (ev->type != EV_NET_RESULT) return;
+    }
     switch (ev->type) {
     /* Touch bring-up, revised (project chat 2026-09-07): the original
      * tap-anywhere-on-the-screen interaction (any first pass, tap
@@ -503,17 +804,36 @@ static void dispatch(const event_t *ev, const char *src) {
         /* Not consumed for navigation (see the comment above), but still
          * real user activity - resets the idle timer same as a button
          * press would (project chat 2026-09-30), so a tap that doesn't
-         * do anything visible still counts as "someone's there." */
+         * do anything visible still counts as "someone's there."
+         *
+         * In APP state the tap goes to the app (unification wave A - the
+         * system Complications are touch UIs), in panel pixels: the bus
+         * carries permille so no board resolution crosses the HAL, this
+         * is the one place it's turned back into what jw.ui draws in. */
         kb_power_touch();
-        return;
+        if (L.state != KB_LSTATE_APP) return;
+        {
+            const board_desc_t *bd = board_get();
+            unsigned px = (ev->arg >> 16) * bd->caps.disp_w / 1000;
+            unsigned py = (ev->arg & 0xFFFF) * bd->caps.disp_h / 1000;
+            snprintf(json, sizeof json, "{\"type\":\"tap\",\"x\":%u,\"y\":%u}", px, py);
+        }
+        break;
     case EV_TOUCH_SWIPE: {
         kb_power_touch();
         if ((kb_swipe_dir_t)ev->arg == KB_SWIPE_RIGHT) {
             kb_button_t synth = (L.state == KB_LSTATE_WATCHFACE) ? KB_BTN_SELECT : KB_BTN_BACK;
             event_t synth_ev = { .type = EV_BUTTON, .arg = synth };
             dispatch(&synth_ev, "touch-swipe");
+            return;
         }
-        return;
+        /* Right stays the system back/menu gesture; the other three
+         * belong to the app (list scrolling, pages). */
+        if (L.state != KB_LSTATE_APP) return;
+        static const char *const DIRS[] = { "up", "down", "left", "right" };
+        snprintf(json, sizeof json, "{\"type\":\"swipe\",\"dir\":\"%s\"}",
+                 ev->arg < 4 ? DIRS[ev->arg] : "?");
+        break;
     }
     case EV_BUTTON:
         kb_power_touch();
@@ -625,6 +945,10 @@ static void js_task(void *arg) {
     gfx_ctx_t boot_ctx = { .fb = L.fb, .board = b, .origin_y = 0, .height = boot_h };
     jw_ui_bind_fb(&boot_ctx);
 
+    /* Werk before the first frame: the face may show steps/weather and
+     * the stored UTC offset decides what localtime() says. */
+    werk_port_init();
+
     /* Launcher state (docs/design/launcher-states.md §1): resolved once
      * per wake, before anything renders. The only rule applied here -
      * everything else is a live-session transition, handled in
@@ -632,6 +956,16 @@ static void js_task(void *arg) {
      * practice (app_suspend_and_sleep() always reverts it first) but
      * degrade safely if it somehow were, same as an unrecognized value
      * (kb_launcher_state_get() already clamps that case). */
+    /* Lünette: the watch UI (LVGL). On success it owns the panel from
+     * here on; the native screens below are the fallback if it can't
+     * start (no RAM for its draw buffer, say). */
+    L.ui = lu_port_start() == ESP_OK;
+
+    /* Brücke: the phone link. After the UI so a pairing request that
+     * arrives at once has a screen to show its passkey on. */
+    br_msg_set_identity(LU_VERSION, "waveshare_c6_amoled", "KaliberOS");
+    if (bruecke_start() != ESP_OK) ESP_LOGW(TAG, "bruecke: not started");
+
     L.state = kb_launcher_state_get();
     kb_wake_cause_t wc = kb_power_wake_cause();
     kb_launcher_state_t persisted = L.state; /* pre-revert, for the wake-check screen below */
@@ -642,15 +976,15 @@ static void js_task(void *arg) {
      * the two invariants a MENU wake actually exercises; a WATCHFACE or
      * APP wake has nothing to confirm here (APP's own check is in
      * app_suspend_and_sleep(), the only place it's ever exited from). */
-    if (persisted == KB_LSTATE_MENU) {
-        if (wc == KB_WAKE_RTC_TIMER) draw_wake_check_screen("TICK: MENU->FACE OK");
-        else if (wc == KB_WAKE_BUTTON) draw_wake_check_screen("BTN-WAKE: MENU OK");
-    }
-
-    if (L.state == KB_LSTATE_MENU) {
-        draw_menu_placeholder();
+    if (L.ui) {
+        L.state = KB_LSTATE_WATCHFACE;   /* the UI always starts on its watch face */
     } else {
-        render_current_face();
+        if (persisted == KB_LSTATE_MENU) {
+            if (wc == KB_WAKE_RTC_TIMER) draw_wake_check_screen("TICK: MENU->FACE OK");
+            else if (wc == KB_WAKE_BUTTON) draw_wake_check_screen("BTN-WAKE: MENU OK");
+        }
+        if (L.state == KB_LSTATE_MENU) draw_menu_placeholder();
+        else render_current_face();
     }
 
     /* synthesize wake event so the app can react to the wake cause */
@@ -661,15 +995,35 @@ static void js_task(void *arg) {
     ESP_LOGI(TAG, "engine path: wake-to-render %lld us, free heap %u B",
              (long long)(esp_timer_get_time() - t0), (unsigned)esp_get_free_heap_size());
 
+    /* Deep-sleep boards run the gear train once per wake (the tick wake
+     * is minute-aligned, which is all an alarm needs); always-on boards
+     * wake the loop at least once a second for it. */
+    werk_dispatch();
+    app_render_if_dirty();
+
     event_t ev;
     for (;;) {
-        uint32_t to = L.app_ok ? js_next_timer_ms(L.eng) : UINT32_MAX;
-        if (kb_bus_receive(&ev, to)) {
+        bool ui_mode = L.ui && L.state != KB_LSTATE_APP;
+        uint32_t to;
+        if (ui_mode) {
+            to = lu_port_step();   /* LVGL timers, touch, 100 ms / 1 s UI ticks */
+            if (L.pending_js[0]) { start_pending_js(); app_render_if_dirty(); continue; }
+        } else {
+            to = L.app_ok ? js_next_timer_ms(L.eng) : UINT32_MAX;
+        }
+        if (!b->caps.sleep_model_deep && to > 1000) to = 1000;
+        bool got = kb_bus_receive(&ev, to);
+        /* The 1 s cap above is for Werk's sake only - a wake-up that
+         * found no event, no due JS timer and no Werk event renders
+         * nothing (app_render_if_dirty() runs every onRender stripe). */
+        bool timer_due = !got && L.app_ok && js_next_timer_ms(L.eng) == 0;
+        if (got) {
             dispatch(&ev, "bus-event");
-        } else if (L.app_ok) {
+        } else if (timer_due) {
             js_dispatch_timers(L.eng);
         }
-        app_render_if_dirty();
+        int werk_n = werk_dispatch();
+        if (!(L.ui && L.state != KB_LSTATE_APP) && (got || timer_due || werk_n)) app_render_if_dirty();
         if (!b->caps.sleep_model_deep) kb_power_idle();
     }
 }

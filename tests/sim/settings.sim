@@ -1,0 +1,16 @@
+render settings_0
+tap 200 100
+expect jw.settings.get('brightness') === 100
+tap 200 100
+expect jw.settings.get('brightness') === 20
+# language row is last: scroll, then tap it
+swipe up
+swipe up
+swipe up
+swipe up
+# the end of the list: a fifth swipe must not scroll past it
+swipe up
+render settings_1_scrolled
+tap 200 430
+expect jw.i18n.language() === 'de'
+render settings_2_german

@@ -1,0 +1,10 @@
+{
+  "id": "de.kaliber.zaehler",
+  "name": "Zaehler",
+  "version": "1.0.0",
+  "type": "app",
+  "api": 1,
+  "main": "app.js",
+  "permissions": ["time", "timer", "storage", "vibrate", "phone.message"],
+  "defaultLanguage": "de"
+}

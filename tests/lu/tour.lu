@@ -1,0 +1,60 @@
+# A tour through every screen, with real Werk data behind it.
+time 2026-12-03 10:08:34
+steps 6540
+hr 72
+weather 7 2 Hamburg
+notify WhatsApp|Jan|Läuft die neue Oberfläche schon auf der Uhr?
+notify Kalender|Morgen 9:00|Zahnarzt
+alarm 6 45 31 Arbeit
+alarm 8 0 96
+wait 1200
+render 01_zifferblatt
+swipe left
+render 02_apps
+expect_text Stoppuhr
+show face
+swipe down
+render 03_kontrollzentrum
+show face
+swipe right
+render 04_aktivitaet
+show face
+swipe up
+render 05_mitteilungen
+home
+open stopwatch
+tap 300 420
+wait 5120
+render 06_stoppuhr_laeuft
+tap 110 420
+wait 1000
+tap 300 420
+render 07_stoppuhr_runde
+home
+open timer
+render 08_timer_auswahl
+tap 205 140
+wait 4000
+render 09_timer_laeuft
+home
+open alarm
+render 10_wecker
+home
+open weather
+render 11_wetter
+home
+open heart
+render 12_puls
+home
+open settings
+render 13_einstellungen
+home
+open jsapps
+render 14_meine_apps
+home
+open notes
+render 15_mitteilungen_app
+home
+open music
+render 16_musik
+home

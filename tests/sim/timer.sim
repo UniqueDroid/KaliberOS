@@ -1,0 +1,16 @@
+render timer_0_presets
+# 3 min preset: second cell of the first row
+tap 300 130
+expect jw.chrono.timers().length === 1
+wait 65000
+render timer_1_running
+tap 100 470
+expect jw.chrono.timers()[0].state === 'paused'
+wait 10000
+expect Math.abs(jw.chrono.timers()[0].remaining - 115000) < 300
+tap 100 470
+wait 115000
+render timer_2_done
+expect jw.chrono.timers()[0].state === 'done'
+tap 205 470
+expect jw.chrono.timers().length === 0

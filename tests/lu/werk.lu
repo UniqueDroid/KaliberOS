@@ -1,0 +1,23 @@
+# Werk drives the UI: an alarm rings over whatever is open, snooze
+# brings it back, a JS-started countdown ends in the timer page.
+time 2026-12-03 06:44:50
+alarm 6 45 31 Aufstehen
+open settings
+wait 12000
+expect_app alarm.ring
+render 20_wecker_klingelt
+expect_text Aufstehen
+tap 110 420
+expect_app settings
+wait 540000
+expect_app alarm.ring
+tap 300 420
+expect_app settings
+home
+timer 3
+wait 4000
+expect_app timer
+expect_text Zeit abgelaufen
+render 21_timer_fertig
+home
+set language en

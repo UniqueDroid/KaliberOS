@@ -1,0 +1,5 @@
+# LVGL for the Lünette watch UI - same version the simulator builds
+# (tools/sim/build_lvgl.sh) and openWatchOS's fw/ was written against.
+dependencies:
+  lvgl/lvgl: "9.6.0"
+  idf: ">=5.3"

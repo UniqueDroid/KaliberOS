@@ -6,13 +6,50 @@ movement — firmware, RTOS base, and runtime. Apps are called
 Complications are built with the **atelier**.
 
 ```
-Complications (JS, ES5 baseline)      examples/complications/
+Complications (JS, ES5 baseline)      examples/complications/, examples/system/
 ────────────────────────────────
 Launcher      App lifecycle, js_task  components/launcher/
 Unruh         Engine abstraction      components/unruh/      (QuickJS | MQuickJS)
+Werk          System services         components/werk/       (pure C, host-tested)
 Core          Event bus, power, store components/core/
 HAL           Board abstraction       components/board_hal/boards/<board>/
 ESP-IDF / FreeRTOS
+```
+
+**Watch UI:** on the reference board (Waveshare ESP32-C6-Touch-AMOLED-2.06,
+the only board since the unification) the system interface is
+**Lünette** - LVGL 9.6 in the openWatchOS look (`components/luenette/`);
+JS Complications start from it and draw with the same Inter fonts.
+The phone side is **[KaliberLink](https://github.com/UniqueDroid/KaliberLink)**
+(Android) over the **Brücke**, a BLE link (`components/bruecke/`,
+[protocol](docs/concept/bruecke-protocol.md)): time, notifications,
+weather, music, find, apps and firmware without WiFi, phone parts of apps.
+KaliberOS is licensed GPL-2.0 (`LICENSE`).
+
+The flash layout has two 4 MB app slots (`partitions.csv`); coming from
+an older build, run `idf.py erase-flash` once before flashing.
+
+```sh
+tools/sim/build_lu.sh && tests/lu/run.sh     # the LVGL UI in the simulator, PNGs in tests/lu/out
+```
+
+**Unification (December 2026):** KaliberOS is becoming the one home for
+`esp-watchos` and the feature set of the `hellowatch3` firmware, with the
+Waveshare ESP32-C6 AMOLED as reference board - see
+[`docs/concept/unification.md`](docs/concept/unification.md) for the
+concept, feature matrix and waves. Wave A (this branch) adds **Werk**
+(settings, alarms, stopwatch/timers, notifications, activity, weather,
+system strings), colored drawing in `jw.ui`, JS timers, seven `jw.*`
+service modules, RTC + pedometer drivers for the C6, seven system
+Complications, an `.oapps` importer for openWatchOS apps, and a host
+simulator:
+
+```sh
+tests/host/run.sh                      # Werk + gfx unit tests (gcc, no ESP-IDF)
+git submodule update --init third_party/quickjs
+tests/sim/run.sh                       # system apps + .oapps import in the simulator, PNGs in tests/sim/out
+tools/sim/out/kaliber_sim examples/system/timer tests/sim/timer.sim /tmp/out
+tools/atelier/atelier.py import-oapps uhr.oapps -o build/uhr && tools/atelier/atelier.py pack build/uhr
 ```
 
 ## Core ideas
@@ -55,8 +92,8 @@ submodule itself stays untouched upstream code).
 ```sh
 git submodule update --init third_party/quickjs   # once, or clone with --recurse-submodules
 
-idf.py -DKALIBER_BOARD=watchy_v3 set-target esp32s3
-idf.py -DKALIBER_BOARD=watchy_v3 build flash monitor
+idf.py set-target esp32c6        # board: waveshare_c6_amoled (default, the only one)
+idf.py build flash monitor
 ```
 
 ## Building and pushing a Complication
@@ -103,6 +140,7 @@ whole push.
 - [Cadran](docs/design/cadran-watchface-engine.md), the planned `components/cadran/` declarative watchface renderer — minute ticks render in pure C from a serialized widget tree, no JS engine boot required. Slots in after the SSD1681 driver and font rasterizer, before MQuickJS.
 - [Display regions](docs/design/display-regions.md), a striped rendering model for panels that don't fit a full framebuffer in RAM (the second board's 410×502 RGB565 AMOLED needs ~402 kB for one frame against 512 kB total SRAM, no PSRAM). Unblocked `boards/waveshare_c6_amoled/` (bring-up done, see Status below).
 - [Launcher states](docs/design/launcher-states.md), the watchface/menu/app model above Cadran, done ahead of the second board as planned.
+- [Unification concept](docs/concept/unification.md) — esp-watchos + hellowatch3 feature set under KaliberOS, Werk services layer, app model, companion bridge, waves A-D.
 
 ## Status / Roadmap
 

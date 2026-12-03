@@ -1,0 +1,8 @@
+{
+  "id": "kaliber.system.timer",
+  "version": "1.0.0",
+  "type": "app",
+  "name": "Timer",
+  "permissions": ["chrono", "device"],
+  "include": ["../_kit/kit.js"]
+}

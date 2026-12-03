@@ -1,0 +1,8 @@
+{
+  "id": "kaliber.system.weather",
+  "version": "1.0.0",
+  "type": "app",
+  "name": "Weather",
+  "permissions": ["weather"],
+  "include": ["../_kit/kit.js"]
+}

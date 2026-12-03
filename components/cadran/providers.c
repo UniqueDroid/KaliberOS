@@ -2,6 +2,8 @@
 #include <string.h>
 #include <stdio.h>
 #include "cadran_internal.h"
+#include "werk/health.h"
+#include "werk/settings.h"
 
 bool cadran_provider_get(cadran_provider_id_t id, const board_desc_t *board,
                           cadran_value_t *out) {
@@ -80,12 +82,17 @@ bool cadran_provider_get(cadran_provider_id_t id, const board_desc_t *board,
         /* Same board_desc_t.sensors field jw.sensors.Step().getCurrent()
          * reads (unruh/modules/js_sensors.c) - js-api.md §4a's "one
          * source, not two" rule, not a second reader of the IMU. */
+        /* Unification wave A: the board's counter is raw (it only grows,
+         * and resets with the chip); "steps today" is werk/health's
+         * bookkeeping of it. The board still decides *whether* steps
+         * exist at all - no pedometer, no provider. */
         if (!board || !board->sensors || !board->sensors->step_count) return false;
-        out->i32 = board->sensors->step_count();
+        out->i32 = (int32_t)werk_health_today();
         return true;
     case CADRAN_PROVIDER_STEP_TARGET:
-        if (!board || !board->sensors || !board->sensors->step_target) return false;
-        out->i32 = board->sensors->step_target();
+        if (!board || !board->sensors || !board->sensors->step_count) return false;
+        out->i32 = board->sensors->step_target ? board->sensors->step_target()
+                                               : werk_settings()->step_goal;
         return true;
     default:
         /* CADRAN_PROVIDER_NONE, unknown ids, and the app.0..7 slots (not

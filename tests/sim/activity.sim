@@ -1,0 +1,21 @@
+time 2026-12-02 08:00:00
+set step_goal 8000
+steps 1200
+wait 3600000
+steps 4100
+wait 3600000
+steps 9800
+wait 50400000
+# next morning
+time 2026-12-03 07:30:00
+wait 60000
+steps 300
+wait 3600000
+steps 2800
+wait 1800000
+steps 3954
+render activity_0_today
+expect jw.health.today().steps === 3954
+expect jw.health.history()[0].steps === 9800
+swipe up
+render activity_1_week

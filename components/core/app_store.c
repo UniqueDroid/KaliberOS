@@ -742,6 +742,14 @@ esp_err_t kb_store_read_manifest(const char *id, kb_manifest_t *out) {
             else if (strcmp(p->valuestring, "storage") == 0) out->perm_storage = true;
             else if (strcmp(p->valuestring, "sensors") == 0) out->perm_sensors = true;
             else if (strcmp(p->valuestring, "device") == 0) out->perm_device = true;
+            /* Werk facades (docs/concept/unification.md §5) */
+            else if (strcmp(p->valuestring, "alarm") == 0) out->perm_alarm = true;
+            else if (strcmp(p->valuestring, "chrono") == 0) out->perm_chrono = true;
+            else if (strcmp(p->valuestring, "notify") == 0) out->perm_notify = true;
+            else if (strcmp(p->valuestring, "health") == 0) out->perm_health = true;
+            else if (strcmp(p->valuestring, "settings") == 0) out->perm_settings = true;
+            else if (strcmp(p->valuestring, "weather") == 0) out->perm_weather = true;
+            else if (strcmp(p->valuestring, "phone") == 0) out->perm_phone = true;
         }
     }
     err = ESP_OK;

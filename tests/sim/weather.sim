@@ -1,0 +1,8 @@
+time 2026-12-03 09:41:00
+render weather_0_none
+weather 4 61 Hamburg
+render weather_1_rain
+expect jw.weather.current().text === 'Rain'
+wait 14400000
+render weather_2_stale
+expect jw.weather.current().stale === true

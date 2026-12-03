@@ -221,6 +221,11 @@ static esp_err_t time_post_handler(httpd_req_t *req) {
         return ESP_FAIL;
     }
     ESP_LOGI(TAG, "time: set to epoch %ld from push host", epoch);
+    /* Keep the battery-backed RTC in step (C6: PCF85063), so the next
+     * power loss doesn't bring "??:??" back. */
+    const board_desc_t *bd = board_get();
+    if (bd->rtc->write && bd->rtc->write((int64_t)epoch) != ESP_OK)
+        ESP_LOGW(TAG, "time: RTC write failed");
 
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, "{\"ok\":true}", HTTPD_RESP_USE_STRLEN);

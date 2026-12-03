@@ -36,6 +36,7 @@
  * TODO, not silently assumed unnecessary.
  */
 #include <string.h>
+#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -186,9 +187,19 @@ static esp_err_t disp_sleep(void) {
     return esp_lcd_panel_io_tx_param(s_io, 0x10, NULL, 0);
 }
 
+/* DCS write-display-brightness (0x51), the command the init sequence
+ * already uses. Through the panel-io layer directly, so the QSPI opcode
+ * framing esp_lcd_sh8601 applies internally is spelled out here
+ * (0x02 = write command, command byte in bits 8..15). Not yet
+ * hardware-verified. */
+static esp_err_t disp_set_brightness(uint8_t percent) {
+    uint8_t v = (uint8_t)((percent > 100 ? 100 : percent) * 255 / 100);
+    return esp_lcd_panel_io_tx_param(s_io, (0x02 << 24) | (0x51 << 8), &v, 1);
+}
+
 static const display_ops_t disp_ops = {
     .init = disp_init, .begin_frame = NULL, .blit_region = disp_blit_region,
-    .end_frame = disp_end_frame, .sleep = disp_sleep,
+    .end_frame = disp_end_frame, .sleep = disp_sleep, .set_brightness = disp_set_brightness,
 };
 
 /* ------------------------------------------------------------------ input */
@@ -242,6 +253,21 @@ static const display_ops_t disp_ops = {
 static i2c_master_bus_handle_t s_i2c_bus;
 static i2c_master_dev_handle_t s_touch_dev;
 static TaskHandle_t s_touch_task;
+/* Live finger state for input_ops_t.touch_read (LVGL polls it): bit 31 =
+ * down, x in bits 16..27, y in 0..11. One word, so a reader on js_task
+ * never sees x from one sample and y from another. */
+static volatile uint32_t s_touch_now;
+
+static void touch_set(bool down, uint16_t x, uint16_t y) {
+    s_touch_now = (down ? 0x80000000u : 0u) | ((uint32_t)(x & 0xFFF) << 16) | (y & 0xFFF);
+}
+
+static bool touch_read(int16_t *x, int16_t *y) {
+    uint32_t v = s_touch_now;
+    *x = (int16_t)((v >> 16) & 0xFFF);
+    *y = (int16_t)(v & 0xFFF);
+    return (v & 0x80000000u) != 0;
+}
 
 static bool ft3168_read_reg(uint8_t reg, uint8_t *out) {
     return i2c_master_transmit_receive(s_touch_dev, &reg, 1, out, 1, 100) == ESP_OK;
@@ -286,7 +312,10 @@ static bool ft3168_read_xy(uint16_t *x, uint16_t *y) {
  * lifted, FINGERNUM back to 0) or this safety cap is reached does the
  * gesture resolve. */
 #define GESTURE_POLL_MS 20
-#define GESTURE_MAX_MS  800
+/* Long enough for a drag or a slow list scroll (the live point feeds
+ * LVGL, touch_read above); the swipe/tap classification below only
+ * uses start and end point either way. */
+#define GESTURE_MAX_MS  10000
 
 static void post_normalized(event_type_t type, uint16_t x, uint16_t y) {
     /* Normalized 0..1000 (permille of panel w/h) - event_bus.h's
@@ -317,6 +346,7 @@ static void touch_task(void *arg) {
         uint16_t x0, y0;
         if (!ft3168_read_xy(&x0, &y0)) continue;
         uint16_t x_last = x0, y_last = y0;
+        touch_set(true, x0, y0);
 
         int64_t t_start = esp_timer_get_time();
         for (;;) {
@@ -326,7 +356,9 @@ static void touch_task(void *arg) {
             uint16_t x, y;
             if (!ft3168_read_xy(&x, &y)) break;
             x_last = x; y_last = y;
+            touch_set(true, x, y);
         }
+        touch_set(false, x_last, y_last);
 
         int32_t dx = (int32_t)x_last - (int32_t)x0;
         int32_t dy = (int32_t)y_last - (int32_t)y0;
@@ -495,7 +527,7 @@ static esp_err_t input_arm_wake(void) {
 }
 
 static const input_ops_t input_ops = {
-    .init = input_init, .arm_wake = input_arm_wake,
+    .init = input_init, .arm_wake = input_arm_wake, .touch_read = touch_read,
 };
 
 /* ------------------------------------------------------------------ power */
@@ -525,6 +557,10 @@ static bool axp2101_read_reg(uint8_t reg, uint8_t *out) {
     return i2c_master_transmit_receive(s_axp_dev, &reg, 1, out, 1, 1000) == ESP_OK;
 }
 
+/* QMI8658 + PCF85063, defined with their ops further down. */
+static void imu_init(void);
+static void rtc_init(void);
+
 static esp_err_t power_init(void) {
     esp_err_t err = ensure_i2c_bus();
     if (err != ESP_OK) {
@@ -537,6 +573,12 @@ static esp_err_t power_init(void) {
         .device_address = AXP2101_I2C_ADDR,
         .scl_speed_hz = 400000,
     };
+    /* The other two chips on this bus come up here too: power_init() is
+     * the first board init that runs (main.c), and both are independent
+     * of the PMIC - a missing AXP2101 below must not take them along. */
+    imu_init();
+    rtc_init();
+
     err = i2c_master_bus_add_device(s_i2c_bus, &dev_cfg, &s_axp_dev);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "power: AXP2101 i2c device add failed: %s", esp_err_to_name(err));
@@ -616,10 +658,193 @@ static const power_ops_t power_ops = {
 
 /* --------------------------------------------------------------- sensors */
 
-/* No IMU wired up (QMI8658 driver doesn't exist in this tree yet, a real
- * gap - see docs/design/js-api.md §4's Step section) - every field
- * NULL, same honesty as power_ops's missing .charging above. */
-static const sensor_ops_t sensor_ops = { 0 };
+/* QMI8658 6-axis IMU, same I2C bus. Only its on-chip pedometer is used
+ * (unification wave A): the chip counts steps itself, the host just reads
+ * a 24-bit counter, so nothing needs to run on the ESP32 between reads.
+ *
+ * WRITTEN AGAINST THE DATASHEET (QMI8658C rev 0.9, CTRL9 command
+ * protocol §5.10 / pedometer §9) AND QST's reference driver parameters -
+ * NOT YET HARDWARE-VERIFIED. Every step is probed and logged; if the chip
+ * doesn't answer as expected, step_count stays NULL (capability
+ * unavailable) instead of reporting a fake 0. Address: SA0 decides 0x6B
+ * or 0x6A, both are tried. */
+#define QMI_WHO_AM_I      0x00
+#define QMI_WHO_AM_I_VAL  0x05
+#define QMI_CTRL1         0x02
+#define QMI_CTRL2         0x03
+#define QMI_CTRL7         0x08
+#define QMI_CTRL8         0x09
+#define QMI_CTRL9         0x0A
+#define QMI_CAL1_L        0x0B
+#define QMI_STATUSINT     0x2D
+#define QMI_STEP_CNT_L    0x5A
+#define QMI_CMD_ACK       0x00
+#define QMI_CMD_CFG_PEDO  0x0D
+
+static i2c_master_dev_handle_t s_qmi_dev;
+static sensor_ops_t sensor_ops;   /* filled in by imu_init() once detected */
+
+static bool qmi_write(uint8_t reg, uint8_t v) {
+    uint8_t b[2] = { reg, v };
+    return i2c_master_transmit(s_qmi_dev, b, 2, 100) == ESP_OK;
+}
+
+static bool qmi_read(uint8_t reg, uint8_t *out, size_t n) {
+    return i2c_master_transmit_receive(s_qmi_dev, &reg, 1, out, n, 100) == ESP_OK;
+}
+
+/* CTRL9 handshake: command, wait for CmdDone (STATUSINT bit 7), ack,
+ * wait for it to clear. Bounded - a missing chip costs ~40 ms, not a hang. */
+static bool qmi_ctrl9(uint8_t cmd) {
+    if (!qmi_write(QMI_CTRL9, cmd)) return false;
+    uint8_t st = 0;
+    int i;
+    for (i = 0; i < 20; i++) {
+        if (qmi_read(QMI_STATUSINT, &st, 1) && (st & 0x80)) break;
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    if (i == 20) return false;
+    qmi_write(QMI_CTRL9, QMI_CMD_ACK);
+    for (i = 0; i < 20; i++) {
+        if (qmi_read(QMI_STATUSINT, &st, 1) && !(st & 0x80)) return true;
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return false;
+}
+
+/* Pedometer parameters are written in two CTRL9 rounds through the CAL
+ * registers (CAL4_H selects the round). Values: QST reference driver
+ * defaults for ~62.5 Hz accelerometer ODR. */
+static bool qmi_config_pedometer(void) {
+    const uint8_t round1[8] = {
+        0x32, 0x00,   /* ped_sample_cnt   = 50 samples                    */
+        0xCC, 0x00,   /* ped_fix_peak2peak = 0x00CC                       */
+        0x66, 0x00,   /* ped_fix_peak     = 0x0066                        */
+        0xC8, 0x01,   /* ped_time_up = 200 (L), round 1 (CAL4_H = 0x01)   */
+    };
+    const uint8_t round2[8] = {
+        0x14,         /* ped_time_low = 20                                */
+        0x0A,         /* ped_time_cnt_entry = 10                          */
+        0x00,         /* ped_fix_precision = 0                            */
+        0x04,         /* ped_sig_count = 4                                */
+        0x00, 0x00, 0x00,
+        0x02,         /* round 2 (CAL4_H = 0x02)                          */
+    };
+    for (int r = 0; r < 2; r++) {
+        const uint8_t *v = r ? round2 : round1;
+        for (int i = 0; i < 8; i++) if (!qmi_write(QMI_CAL1_L + i, v[i])) return false;
+        if (!qmi_ctrl9(QMI_CMD_CFG_PEDO)) return false;
+    }
+    return true;
+}
+
+static int32_t imu_step_count(void) {
+    uint8_t b[3];
+    if (!qmi_read(QMI_STEP_CNT_L, b, 3)) return -1;   /* werk_port skips < 0 */
+    return (int32_t)(b[0] | b[1] << 8 | (uint32_t)b[2] << 16);
+}
+
+static void imu_init(void) {
+    static const uint8_t addrs[] = { 0x6B, 0x6A };
+    uint8_t who = 0;
+    for (size_t a = 0; a < sizeof addrs; a++) {
+        const i2c_device_config_t cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = addrs[a],
+            .scl_speed_hz = 400000,
+        };
+        if (i2c_master_bus_add_device(s_i2c_bus, &cfg, &s_qmi_dev) != ESP_OK) continue;
+        if (qmi_read(QMI_WHO_AM_I, &who, 1) && who == QMI_WHO_AM_I_VAL) {
+            ESP_LOGI(TAG, "imu: QMI8658 at 0x%02X", addrs[a]);
+            break;
+        }
+        i2c_master_bus_rm_device(s_qmi_dev);
+        s_qmi_dev = NULL;
+    }
+    if (!s_qmi_dev) { ESP_LOGW(TAG, "imu: QMI8658 not found - steps unavailable"); return; }
+
+    bool ok = qmi_write(QMI_CTRL1, 0x40)       /* register auto-increment, little endian */
+           && qmi_write(QMI_CTRL2, 0x17)       /* accel +-4 g, ODR ~62.5 Hz               */
+           && qmi_write(QMI_CTRL7, 0x01)       /* accelerometer on, gyro off               */
+           && qmi_config_pedometer()
+           && qmi_write(QMI_CTRL8, 0x10);      /* pedometer engine on                      */
+    if (!ok) { ESP_LOGW(TAG, "imu: pedometer setup failed - steps unavailable"); return; }
+    sensor_ops.step_count = imu_step_count;
+    ESP_LOGI(TAG, "imu: pedometer on, count=%ld", (long)imu_step_count());
+}
+
+/* ------------------------------------------------------------------- rtc */
+
+/* PCF85063A real-time clock (I2C 0x51), battery-backed - keeps the time
+ * across a full power-off, which nothing else on this board does
+ * (base-system.md §1's "??:??" after power loss). Register layout from
+ * the NXP datasheet; the same chip esp-watchos's rtc_shared drives
+ * through Waveshare's component, re-implemented here on the existing
+ * bus without that dependency. Stores UTC. NOT YET HARDWARE-VERIFIED. */
+#define PCF_ADDR      0x51
+#define PCF_SECONDS   0x04   /* bit 7: OS, oscillator stopped -> time invalid */
+
+static i2c_master_dev_handle_t s_pcf_dev;
+static rtc_ops_t rtc_ops;
+
+static uint8_t bcd2bin(uint8_t v) { return (uint8_t)((v >> 4) * 10 + (v & 0x0F)); }
+static uint8_t bin2bcd(int v) { return (uint8_t)(((v / 10) << 4) | (v % 10)); }
+
+static esp_err_t rtc_read(int64_t *utc) {
+    uint8_t reg = PCF_SECONDS, r[7];
+    esp_err_t err = i2c_master_transmit_receive(s_pcf_dev, &reg, 1, r, 7, 100);
+    if (err != ESP_OK) return err;
+    if (r[0] & 0x80) return ESP_ERR_INVALID_STATE;   /* oscillator stopped */
+    struct tm t = {
+        .tm_sec = bcd2bin(r[0] & 0x7F), .tm_min = bcd2bin(r[1] & 0x7F),
+        .tm_hour = bcd2bin(r[2] & 0x3F), .tm_mday = bcd2bin(r[3] & 0x3F),
+        .tm_mon = bcd2bin(r[5] & 0x1F) - 1, .tm_year = bcd2bin(r[6]) + 100,
+    };
+    /* UTC conversion without timegm()/TZ: days-from-civil, same algorithm
+     * as werk_from_civil(), duplicated because board_hal doesn't depend
+     * on werk. */
+    int y = t.tm_year + 1900, m = t.tm_mon + 1;
+    y -= m <= 2;
+    int era = y / 400, yoe = y - era * 400;
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + t.tm_mday - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    int64_t days = (int64_t)era * 146097 + doe - 719468;
+    *utc = days * 86400 + t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec;
+    return ESP_OK;
+}
+
+static esp_err_t rtc_write(int64_t utc) {
+    time_t tt = (time_t)utc;
+    struct tm t;
+    gmtime_r(&tt, &t);
+    if (t.tm_year < 100 || t.tm_year > 199) return ESP_ERR_INVALID_ARG;  /* chip holds 2000-2099 */
+    uint8_t w[8] = {
+        PCF_SECONDS, bin2bcd(t.tm_sec), bin2bcd(t.tm_min), bin2bcd(t.tm_hour),
+        bin2bcd(t.tm_mday), (uint8_t)t.tm_wday, bin2bcd(t.tm_mon + 1), bin2bcd(t.tm_year - 100),
+    };   /* writing seconds also clears the OS flag */
+    return i2c_master_transmit(s_pcf_dev, w, sizeof w, 100);
+}
+
+static void rtc_init(void) {
+    const i2c_device_config_t cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = PCF_ADDR, .scl_speed_hz = 400000,
+    };
+    if (i2c_master_bus_add_device(s_i2c_bus, &cfg, &s_pcf_dev) != ESP_OK) return;
+    int64_t t;
+    esp_err_t err = rtc_read(&t);
+    if (err == ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "rtc: PCF85063 present, time invalid (oscillator was stopped)");
+    } else if (err != ESP_OK) {
+        ESP_LOGW(TAG, "rtc: PCF85063 not responding - no RTC");
+        i2c_master_bus_rm_device(s_pcf_dev);
+        s_pcf_dev = NULL;
+        return;
+    } else {
+        ESP_LOGI(TAG, "rtc: PCF85063 time %lld", (long long)t);
+    }
+    rtc_ops.read = rtc_read;
+    rtc_ops.write = rtc_write;
+}
 
 /* No vibration motor on this board at all (not in pins.h - Waveshare's
  * own hardware has none). */
@@ -633,6 +858,7 @@ static const board_desc_t desc = {
     .input    = &input_ops,
     .sensors  = &sensor_ops,
     .vibrator = &vibrator_ops,
+    .rtc      = &rtc_ops,
     .power    = &power_ops,
     .caps = {
         /* ESP32-C6, no PSRAM (Waveshare's own sdkconfig.defaults for this

@@ -1,0 +1,8 @@
+{
+  "id": "kaliber.system.alarms",
+  "version": "1.0.0",
+  "type": "app",
+  "name": "Alarms",
+  "permissions": ["alarm", "device"],
+  "include": ["../_kit/kit.js"]
+}

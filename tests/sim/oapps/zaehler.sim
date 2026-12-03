@@ -1,0 +1,9 @@
+render oapps_zaehler_0
+tap 205 250
+tap 205 250
+expect load() === '2'
+wait 5000
+restart
+expect load() === '2'
+set language en
+render oapps_zaehler_1_en

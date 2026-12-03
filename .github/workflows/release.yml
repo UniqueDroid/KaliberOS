@@ -1,0 +1,59 @@
+# Builds the firmware for the reference board and attaches it to a GitHub
+# release. The web flasher (UniqueDroid/unique-esp-web-flasher) mirrors
+# these assets by name - keep the names stable:
+#
+#   kaliberos-waveshare-c6-bootloader.bin   0x0
+#   kaliberos-waveshare-c6-partitions.bin   0x8000
+#   kaliberos-waveshare-c6-otadata.bin      0xf000
+#   kaliberos-waveshare-c6-firmware.bin     0x20000
+#   kaliberos-waveshare-c6-full.bin         0x0 (all of the above merged, for esptool)
+#
+# A release is made by pushing a tag v* (e.g. v0.3.0). Without a tag the
+# workflow can be run by hand and only keeps the files as a build artifact.
+name: Release firmware
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.0.3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build (Waveshare ESP32-C6-Touch-AMOLED-2.06)
+        shell: bash
+        run: |
+          . $IDF_PATH/export.sh
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          idf.py set-target esp32c6
+          idf.py build
+          mkdir -p out
+          P=out/kaliberos-waveshare-c6
+          cp build/bootloader/bootloader.bin           $P-bootloader.bin
+          cp build/partition_table/partition-table.bin $P-partitions.bin
+          cp build/ota_data_initial.bin                $P-otadata.bin
+          cp build/kaliber.bin                         $P-firmware.bin
+          cd build && python -m esptool --chip esp32c6 merge-bin -o ../$P-full.bin @flash_args
+          cd .. && ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kaliberos-waveshare-c6
+          path: out/*.bin
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.bin
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

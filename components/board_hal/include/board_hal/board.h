@@ -77,6 +77,8 @@ typedef struct {
     esp_err_t (*end_frame)(bool full);
     /* Put panel into deepest sleep state (before deep sleep / idle). */
     esp_err_t (*sleep)(void);
+    /* Optional (may be NULL): panel brightness 0..100 %. */
+    esp_err_t (*set_brightness)(uint8_t percent);
 } display_ops_t;
 
 typedef struct {
@@ -85,6 +87,11 @@ typedef struct {
     esp_err_t (*init)(void);
     /* Configure wake sources so buttons work out of deep sleep. */
     esp_err_t (*arm_wake)(void);
+    /* Optional (may be NULL): the raw touch point right now, in panel
+     * pixels - for a UI toolkit that does its own gesture recognition
+     * (Lünette/LVGL). Polled from js_task; the board's classified
+     * EV_TOUCH_* events keep flowing alongside for everything else. */
+    bool (*touch_read)(int16_t *x, int16_t *y);   /* true = pressed */
 } input_ops_t;
 
 typedef struct {
@@ -142,6 +149,17 @@ typedef struct {
     esp_err_t (*stop)(void);
 } vibrator_ops_t;
 
+/* Battery-backed real-time clock (unification wave A: PCF85063 on
+ * waveshare_c6_amoled). Both optional (NULL = no RTC chip) - same
+ * convention as sensor_ops_t. Time is UTC Unix seconds; the UTC offset
+ * is a Werk setting, never stored in the chip. read() fails (not a
+ * made-up time) when the chip reports its oscillator stopped, i.e. the
+ * time it holds is not trustworthy. */
+typedef struct {
+    esp_err_t (*read)(int64_t *utc_secs);
+    esp_err_t (*write)(int64_t utc_secs);
+} rtc_ops_t;
+
 /* ------------------------------------------------------------ description */
 
 typedef struct {
@@ -155,6 +173,10 @@ typedef struct {
      * sensor_ops_t's/vibrator_ops_t's own comments. */
     const sensor_ops_t   *sensors;
     const vibrator_ops_t *vibrator;
+    /* Never NULL either; every field NULL on a board without an RTC chip
+     * (watchy_v3: its 32.768 kHz crystal keeps time across deep sleep,
+     * not across power loss). */
+    const rtc_ops_t      *rtc;
 
     struct {
         bool             has_psram;

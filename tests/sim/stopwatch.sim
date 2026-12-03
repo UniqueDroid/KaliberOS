@@ -1,0 +1,21 @@
+time 2026-12-03 09:41:00
+render stopwatch_0_idle
+expect !jw.chrono.swRunning()
+# Start sits in the bottom bar
+tap 205 470
+wait 12340
+expect jw.chrono.swRunning()
+tap 300 470
+wait 31580
+tap 300 470
+wait 4210
+render stopwatch_1_running
+# Stop (primary, left)
+tap 100 470
+expect !jw.chrono.swRunning()
+expect jw.chrono.swLaps().length === 2
+expect Math.abs(jw.chrono.swElapsed() - 48130) < 5
+render stopwatch_2_stopped
+# Reset (right)
+tap 300 470
+expect jw.chrono.swElapsed() === 0
