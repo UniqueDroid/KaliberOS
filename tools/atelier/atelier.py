@@ -9,6 +9,16 @@ endpoint. Designed to slot into an existing release.sh pipeline.
 Usage:
     atelier.py pack  <appdir> [-o out.comp]
     atelier.py push  <pkg.comp> --host watchy.local [--port 8080] --key hexkey
+    atelier.py import-oapps <app.oapps | dir> -o <appdir>
+
+manifest.json may list "include": [paths relative to the app dir] - those
+files are concatenated in front of app.js before compiling (shared code
+such as examples/system/_kit/kit.js; there is no runtime module system).
+
+import-oapps turns an openWatchOS app (hellowatch3, development/js/
+APP-FORMAT.md) into a Complication source dir: app.json -> manifest.json,
+i18n/*.json -> a generated meta block, app.js wrapped unchanged behind
+tools/atelier/oapps_shim.js. Pack it like any other app afterwards.
 
 Package format (tar, no compression — LittleFS-friendly):
     manifest.json
@@ -48,6 +58,12 @@ import urllib.request
 
 ABI_VERSION = 1
 REQUIRED_MANIFEST = ("id", "version", "type")
+# Every name the firmware maps to a module (app_store.c). An unknown name
+# is a typo that would silently leave the module missing at runtime.
+KNOWN_PERMISSIONS = {"net", "storage", "sensors", "device",
+                     "alarm", "chrono", "notify", "health", "settings", "weather"}
+SYSTEM_PREFIX = "kaliber.system."
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def die(msg: str) -> "NoReturn":
@@ -95,8 +111,33 @@ def load_manifest(appdir: str) -> dict:
     for k in REQUIRED_MANIFEST:
         if k not in mf:
             die(f"manifest missing '{k}'")
+    unknown = set(mf.get("permissions", [])) - KNOWN_PERMISSIONS
+    if unknown:
+        die(f"unknown permission(s): {', '.join(sorted(unknown))}")
+    if mf["id"].startswith(SYSTEM_PREFIX):
+        print(f"atelier: note: {mf['id']} is in the system namespace - it gets "
+              "system-only functions (settings.set, notify.list, ...)", file=sys.stderr)
     mf["abi"] = ABI_VERSION
     return mf
+
+
+def combined_source(appdir: str, mf: dict, out_path: str) -> str:
+    """app.js plus the manifest's "include" files in front of it, written
+    to out_path. Returns out_path (or the plain app.js if nothing to add)."""
+    src = os.path.join(appdir, "app.js")
+    includes = mf.get("include", [])
+    if not includes:
+        return src
+    parts = []
+    for rel in includes:
+        path = os.path.normpath(os.path.join(appdir, rel))
+        if not os.path.isfile(path):
+            die(f"include not found: {rel}")
+        parts.append(f"/* --- {rel} --- */\n" + open(path, encoding="utf-8").read())
+    parts.append("/* --- app.js --- */\n" + open(src, encoding="utf-8").read())
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(parts))
+    return out_path
 
 
 def cmd_pack(args: argparse.Namespace) -> None:
@@ -109,6 +150,8 @@ def cmd_pack(args: argparse.Namespace) -> None:
     out = args.output or f"{mf['id']}-{mf['version']}.comp"
 
     with tempfile.TemporaryDirectory() as tmp:
+        src = combined_source(appdir, mf, os.path.join(tmp, "app.full.js"))
+        mf.pop("include", None)    # build-time only, not part of the package
         entries: dict[str, str] = {}
         qjb = os.path.join(tmp, "app.qjb")
         mqb = os.path.join(tmp, "app.mqb")
@@ -207,6 +250,93 @@ def cmd_push(args: argparse.Namespace) -> None:
         print(f"atelier: warning: could not set device time: {e}", file=sys.stderr)
 
 
+# openWatchOS permission -> KaliberOS permission (None: nothing needed,
+# the shim covers it without a module). Anything not listed is rejected.
+OAPPS_PERMISSIONS = {
+    "time": None, "timer": None, "storage": None, "keepawake": None,
+    "phone.message": None,          # send() answers false: no bridge yet
+    "vibrate": "device", "battery": "sensors",
+    "sensor.steps": "health", "sensor.heart": "health", "notify": "notify",
+}
+OAPPS_UNSUPPORTED = {"microphone": "no microphone API yet (wave D)",
+                     "debug": "reads M78 memory addresses - meaningless here",
+                     "boot": "runs JieLi machine code - meaningless here"}
+
+
+def cmd_import_oapps(args: argparse.Namespace) -> None:
+    files: dict[str, bytes] = {}
+    if os.path.isdir(args.source):
+        for root, _, names in os.walk(args.source):
+            for n in names:
+                p = os.path.join(root, n)
+                files[os.path.relpath(p, args.source).replace(os.sep, "/")] = open(p, "rb").read()
+    else:
+        with tarfile.open(args.source, "r:") as tar:
+            for m in tar.getmembers():
+                # Only regular files with plain relative names - same rule
+                # as openWatchOS's own packer (APP-FORMAT.md §6).
+                if not m.isfile() or m.name.startswith("/") or ".." in m.name.split("/"):
+                    continue
+                files[m.name] = tar.extractfile(m).read()
+    if "app.json" not in files:
+        die("no app.json - not an .oapps app")
+    app = json.loads(files["app.json"])
+    if app.get("type", "app") != "app":
+        die(f"type '{app.get('type')}' can't be imported (only apps; language packs "
+            "use 585 positional strings, KaliberOS packs use named keys)")
+    main_js = app.get("main", "app.js")
+    if main_js not in files:
+        die(f"{main_js} missing")
+
+    perms: set[str] = set()
+    for p in app.get("permissions", []):
+        if p in OAPPS_UNSUPPORTED and not args.force:
+            die(f"permission '{p}': {OAPPS_UNSUPPORTED[p]} (use --force to import anyway)")
+        if p not in OAPPS_PERMISSIONS and p not in OAPPS_UNSUPPORTED:
+            die(f"unknown openWatchOS permission '{p}'")
+        if OAPPS_PERMISSIONS.get(p):
+            perms.add(OAPPS_PERMISSIONS[p])
+
+    i18n = {}
+    for name, data in files.items():
+        if name.startswith("i18n/") and name.endswith(".json"):
+            i18n[name[5:-5]] = json.loads(data)
+    meta = {
+        "id": app["id"], "version": app.get("version", "1.0.0"),
+        "name": app.get("name", app["id"]),
+        "defaultLanguage": app.get("defaultLanguage", "en"), "i18n": i18n,
+    }
+    os.makedirs(args.output, exist_ok=True)
+    with open(os.path.join(args.output, "oapps_meta.js"), "w", encoding="utf-8") as f:
+        f.write("/* generated by atelier import-oapps - do not edit */\n")
+        f.write("var __OAPPS = " + json.dumps(meta, ensure_ascii=False) + ";\n")
+    shutil.copy(os.path.join(HERE, "oapps_shim.js"), os.path.join(args.output, "oapps_shim.js"))
+    body = files[main_js].decode("utf-8")
+    with open(os.path.join(args.output, "app.js"), "w", encoding="utf-8") as f:
+        f.write(f"/* {app['id']} {meta['version']} - imported from openWatchOS, code unchanged */\n")
+        f.write("function __oapps_main() {\n")
+        f.write(body)
+        f.write("\nreturn { draw: typeof draw === 'function' ? draw : null,\n"
+                "         tap: typeof tap === 'function' ? tap : null,\n"
+                "         tick: typeof tick === 'function' ? tick : null };\n}\n")
+    manifest = {
+        "id": app["id"], "version": meta["version"], "type": "app", "name": meta["name"],
+        "permissions": sorted(perms), "include": ["oapps_meta.js", "oapps_shim.js"],
+        "origin": "openWatchOS",
+    }
+    if app.get("companion"):
+        # Kept for the future bridge (unification.md §6); inert today.
+        manifest["companion"] = app["companion"]
+        for name in files:
+            if name == app["companion"].get("main", "CompanionActivity.js"):
+                with open(os.path.join(args.output, name), "wb") as f:
+                    f.write(files[name])
+    with open(os.path.join(args.output, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    print(f"imported {app['id']} -> {args.output} (permissions: {', '.join(sorted(perms)) or 'none'})")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="atelier")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -223,6 +353,12 @@ def main() -> None:
     ps.add_argument("--key", required=True,
                      help="hex device key, read off the target's sync screen")
     ps.set_defaults(func=cmd_push)
+
+    im = sub.add_parser("import-oapps", help="convert an openWatchOS .oapps app to a Complication source dir")
+    im.add_argument("source", help=".oapps file or unpacked app directory")
+    im.add_argument("-o", "--output", required=True)
+    im.add_argument("--force", action="store_true", help="import despite unsupported permissions")
+    im.set_defaults(func=cmd_import_oapps)
 
     args = p.parse_args()
     args.func(args)

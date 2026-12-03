@@ -6,6 +6,8 @@
  * memory limit and a wall-clock interrupt handler make hostile apps fail
  * as JS errors instead of watchdog resets.
  */
+#include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -27,8 +29,19 @@ struct js_engine {
     int64_t     hook_deadline_us; /* 0 = no budget active                   */
     bool        timed_out;        /* set by interrupt_handler, see below    */
     char        err[160];
-    /* TODO: timer wheel (id -> {due_us, JSValue cb, interval}) */
+    /* Timer wheel: a fixed table, not a heap - JS_MAX_TIMERS is plenty for
+     * a watch app and keeps a runaway setInterval loop from allocating. */
+    struct {
+        int32_t  id;              /* 0 = free slot                          */
+        int64_t  due_us;
+        uint32_t interval_ms;     /* 0 = one-shot (setTimeout)              */
+        JSValue  cb;
+    } timers[16];
+    int32_t     next_timer_id;
 };
+
+#define JS_MAX_TIMERS   16
+#define JS_MIN_TIMER_MS 20        /* floor: an interval can't spin the CPU */
 
 /* ------------------------------------------------------- allocator hooks */
 
@@ -102,6 +115,50 @@ static JSValue js_global_App(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+/* ----------------------------------------------------------- timer wheel */
+
+/* setTimeout(cb, ms) / setInterval(cb, ms) -> id (magic: 1 = interval).
+ * Returns 0 - never a valid id - if the table is full, instead of
+ * throwing: a watch app that loses a timer should degrade, not die. */
+static JSValue js_set_timer(JSContext *ctx, JSValueConst this_val,
+                            int argc, JSValueConst *argv, int magic) {
+    (void)this_val;
+    js_engine_t *e = JS_GetContextOpaque(ctx);
+    if (argc < 1 || !JS_IsFunction(ctx, argv[0]))
+        return JS_ThrowTypeError(ctx, "timer callback must be a function");
+    int32_t ms = 0;
+    if (argc >= 2 && JS_ToInt32(ctx, &ms, argv[1])) return JS_EXCEPTION;
+    if (ms < JS_MIN_TIMER_MS) ms = JS_MIN_TIMER_MS;
+    for (int i = 0; i < JS_MAX_TIMERS; i++) {
+        if (e->timers[i].id) continue;
+        if (++e->next_timer_id <= 0) e->next_timer_id = 1;
+        e->timers[i].id = e->next_timer_id;
+        e->timers[i].due_us = esp_timer_get_time() + (int64_t)ms * 1000;
+        e->timers[i].interval_ms = magic ? (uint32_t)ms : 0;
+        e->timers[i].cb = JS_DupValue(ctx, argv[0]);
+        return JS_NewInt32(ctx, e->timers[i].id);
+    }
+    ESP_LOGW(TAG, "timer table full (%d)", JS_MAX_TIMERS);
+    return JS_NewInt32(ctx, 0);
+}
+
+static void timer_free(js_engine_t *e, int i) {
+    JS_FreeValue(e->ctx, e->timers[i].cb);
+    e->timers[i].cb = JS_UNDEFINED;
+    e->timers[i].id = 0;
+}
+
+static JSValue js_clear_timer(JSContext *ctx, JSValueConst this_val,
+                              int argc, JSValueConst *argv) {
+    (void)this_val;
+    js_engine_t *e = JS_GetContextOpaque(ctx);
+    int32_t id = 0;
+    if (argc < 1 || JS_ToInt32(ctx, &id, argv[0]) || id <= 0) return JS_UNDEFINED;
+    for (int i = 0; i < JS_MAX_TIMERS; i++)
+        if (e->timers[i].id == id) timer_free(e, i);
+    return JS_UNDEFINED;
+}
+
 /* ------------------------------------------------------------------- API */
 
 js_engine_t *js_create(const js_limits_t *lim) {
@@ -124,6 +181,14 @@ js_engine_t *js_create(const js_limits_t *lim) {
     JSValue g = JS_GetGlobalObject(e->ctx);
     JS_SetPropertyStr(e->ctx, g, "App",
         JS_NewCFunction(e->ctx, js_global_App, "App", 1));
+    JS_SetPropertyStr(e->ctx, g, "setTimeout",
+        JS_NewCFunctionMagic(e->ctx, js_set_timer, "setTimeout", 2, JS_CFUNC_generic_magic, 0));
+    JS_SetPropertyStr(e->ctx, g, "setInterval",
+        JS_NewCFunctionMagic(e->ctx, js_set_timer, "setInterval", 2, JS_CFUNC_generic_magic, 1));
+    JS_SetPropertyStr(e->ctx, g, "clearTimeout",
+        JS_NewCFunction(e->ctx, js_clear_timer, "clearTimeout", 1));
+    JS_SetPropertyStr(e->ctx, g, "clearInterval",
+        JS_NewCFunction(e->ctx, js_clear_timer, "clearInterval", 1));
     /* "jw" namespace object; modules attach below it */
     JS_SetPropertyStr(e->ctx, g, "jw", JS_NewObject(e->ctx));
     JS_FreeValue(e->ctx, g);
@@ -135,6 +200,7 @@ js_engine_t *js_create(const js_limits_t *lim) {
 
 void js_destroy(js_engine_t *e) {
     if (!e) return;
+    for (int i = 0; i < JS_MAX_TIMERS; i++) if (e->timers[i].id) timer_free(e, i);
     JS_FreeValue(e->ctx, e->app_obj);
     JS_FreeContext(e->ctx);
     JS_FreeRuntime(e->rt);
@@ -240,11 +306,70 @@ js_status_t js_pump_jobs(js_engine_t *e) {
     return r < 0 ? JS_ERR_EXCEPTION : JS_OK;
 }
 
-/* Timer wheel: TODO — keep a sorted list of {id, due, cb, interval}, feed
- * kb_bus receive timeout from js_next_timer_ms(). Registered from the
- * jw.sys module (setTimeout/setInterval). */
-uint32_t    js_next_timer_ms(js_engine_t *e) { (void)e; return UINT32_MAX; }
-js_status_t js_dispatch_timers(js_engine_t *e) { (void)e; return JS_OK; }
+/* Timer wheel: feeds the launcher's kb_bus receive timeout
+ * (js_next_timer_ms) and runs due callbacks (js_dispatch_timers) under
+ * the same per-hook wall-clock budget as lifecycle hooks - a callback
+ * stuck in a loop is a JS_ERR_TIMEOUT, not a watchdog reset. */
+uint32_t js_next_timer_ms(js_engine_t *e) {
+    if (!e) return UINT32_MAX;
+    int64_t now = esp_timer_get_time(), best = INT64_MAX;
+    for (int i = 0; i < JS_MAX_TIMERS; i++)
+        if (e->timers[i].id && e->timers[i].due_us < best) best = e->timers[i].due_us;
+    if (best == INT64_MAX) return UINT32_MAX;
+    if (best <= now) return 0;
+    int64_t ms = (best - now + 999) / 1000;
+    return ms > (int64_t)UINT32_MAX - 1 ? UINT32_MAX - 1 : (uint32_t)ms;
+}
+
+js_status_t js_dispatch_timers(js_engine_t *e) {
+    if (!e) return JS_OK;
+    int64_t now = esp_timer_get_time();
+    js_status_t result = JS_OK;
+    /* Snapshot which slots are due *now*: a callback that schedules a new
+     * 20 ms timer must not run again inside this same dispatch pass. */
+    bool due[JS_MAX_TIMERS];
+    for (int i = 0; i < JS_MAX_TIMERS; i++) due[i] = e->timers[i].id && e->timers[i].due_us <= now;
+    for (int i = 0; i < JS_MAX_TIMERS; i++) {
+        if (!due[i] || !e->timers[i].id) continue;   /* cleared by an earlier cb */
+        int32_t id = e->timers[i].id;
+        JSValue cb = JS_DupValue(e->ctx, e->timers[i].cb);
+        if (e->timers[i].interval_ms) {
+            /* Reschedule from the planned due time (no drift), but never
+             * into the past - a long stall doesn't cause a burst. */
+            int64_t next = e->timers[i].due_us + (int64_t)e->timers[i].interval_ms * 1000;
+            e->timers[i].due_us = next > now ? next : now + (int64_t)e->timers[i].interval_ms * 1000;
+        } else {
+            timer_free(e, i);
+        }
+        e->hook_deadline_us = esp_timer_get_time() + (int64_t)e->lim.hook_budget_ms * 1000;
+        e->timed_out = false;
+        JSValue ret = JS_Call(e->ctx, cb, e->app_obj, 0, NULL);
+        e->hook_deadline_us = 0;
+        JS_FreeValue(e->ctx, cb);
+        if (JS_IsException(ret)) {
+            JSValue x = JS_GetException(e->ctx);
+            const char *s = JS_ToCString(e->ctx, x);
+            if (e->timed_out) {
+                snprintf(e->err, sizeof e->err, "timer %ld exceeded %lu ms budget",
+                         (long)id, (unsigned long)e->lim.hook_budget_ms);
+                result = JS_ERR_TIMEOUT;
+                e->timed_out = false;
+            } else {
+                snprintf(e->err, sizeof e->err, "timer %ld: %s", (long)id, s ? s : "exception");
+                if (result == JS_OK) result = JS_ERR_EXCEPTION;
+            }
+            JS_FreeCString(e->ctx, s);
+            JS_FreeValue(e->ctx, x);
+            ESP_LOGW(TAG, "%s", e->err);
+            /* A throwing interval would throw forever - drop it. */
+            for (int k = 0; k < JS_MAX_TIMERS; k++) if (e->timers[k].id == id) timer_free(e, k);
+        }
+        JS_FreeValue(e->ctx, ret);
+        if (result == JS_ERR_TIMEOUT) break;
+    }
+    js_pump_jobs(e);
+    return result;
+}
 
 const char *js_last_error(js_engine_t *e) { return e->err; }
 

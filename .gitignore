@@ -16,3 +16,7 @@ __pycache__/
 
 # tools/host_render build output (binary + generated PNGs)
 tools/host_render/out/
+tests/host/out/
+tests/sim/out/
+tools/sim/out/
+build_watchy/

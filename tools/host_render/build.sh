@@ -15,13 +15,16 @@ gcc -std=gnu11 -D_DEFAULT_SOURCE -Wall -Wextra -O1 -g \
     -I "$ROOT/components/gfx" \
     -I "$ROOT/components/cadran/include" \
     -I "$ROOT/components/cadran" \
+    -I "$ROOT/components/werk/include" \
     "$ROOT/tools/host_render/host_render.c" \
     "$ROOT/tools/host_render/png_write.c" \
     "$ROOT/components/gfx/text.c" \
+    "$ROOT/components/gfx/draw.c" \
     "$ROOT/components/gfx/native_screens.c" \
     "$ROOT/components/cadran/loader.c" \
     "$ROOT/components/cadran/render.c" \
     "$ROOT/components/cadran/providers.c" \
+    "$ROOT"/components/werk/*.c \
     -lm -lz \
     -o "$OUT/host_render"
 

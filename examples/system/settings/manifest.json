@@ -1,0 +1,8 @@
+{
+  "id": "kaliber.system.settings",
+  "version": "1.0.0",
+  "type": "app",
+  "name": "Settings",
+  "permissions": ["settings"],
+  "include": ["../_kit/kit.js"]
+}

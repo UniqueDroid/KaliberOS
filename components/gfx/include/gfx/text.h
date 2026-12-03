@@ -27,6 +27,11 @@ typedef struct {
     const board_desc_t  *board;
     int                  origin_y;
     int                  height;
+    /* Ink for every primitive, RGB565. 0 (black) is the zero-initialized
+     * default, so every caller that predates this field keeps drawing
+     * exactly what it drew before. E-ink boards threshold it: light
+     * colors draw white, dark ones black (gfx/draw.h). */
+    uint16_t             color;
 } gfx_ctx_t;
 
 /**

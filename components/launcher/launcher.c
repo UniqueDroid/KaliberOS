@@ -47,6 +47,8 @@
 #include "gfx/native_screens.h"
 #include "net_svc/net_svc.h"
 #include "cadran/cadran.h"
+#include "werk/werk.h"
+#include "werk_port/werk_port.h"
 
 static const char *TAG = "launcher";
 
@@ -61,6 +63,10 @@ extern esp_err_t js_watchface_build(const board_desc_t *board, uint8_t **out_buf
 
 extern const js_module_def_t jw_sensors_module;
 extern const js_module_def_t jw_device_module;
+/* Werk facades (unruh/modules/js_werk.c, docs/concept/unification.md §5) */
+extern const js_module_def_t jw_alarm_module, jw_chrono_module, jw_notify_module,
+    jw_health_module, jw_settings_module, jw_weather_module, jw_i18n_module;
+extern void jw_werk_bind_app(const char *id);
 /* Force-stops the vibration motor + cancels its auto-stop timer
  * (unruh/modules/js_device.c) - called on every engine teardown below,
  * not just a clean JS stop() call, per js-api.md §4's Vibrator safety
@@ -139,6 +145,16 @@ static bool app_boot(const char *id) {
     js_register_module(L.eng, &jw_watchface_module);
     if (L.mf.perm_sensors) js_register_module(L.eng, &jw_sensors_module);
     if (L.mf.perm_device)  js_register_module(L.eng, &jw_device_module);
+    /* Werk facades: bind the id first - js_werk.c decides from it whether
+     * the system-only functions (kaliber.system.*) exist in this context. */
+    jw_werk_bind_app(L.mf.id);
+    js_register_module(L.eng, &jw_i18n_module);   /* jw.i18n + jw.clock, no permission */
+    if (L.mf.perm_alarm)    js_register_module(L.eng, &jw_alarm_module);
+    if (L.mf.perm_chrono)   js_register_module(L.eng, &jw_chrono_module);
+    if (L.mf.perm_notify)   js_register_module(L.eng, &jw_notify_module);
+    if (L.mf.perm_health)   js_register_module(L.eng, &jw_health_module);
+    if (L.mf.perm_settings) js_register_module(L.eng, &jw_settings_module);
+    if (L.mf.perm_weather)  js_register_module(L.eng, &jw_weather_module);
     /* if (L.mf.perm_net)     js_register_module(L.eng, &jw_net_module);   */
     /* if (L.mf.perm_storage) js_register_module(L.eng, &jw_storage_module); */
 
@@ -436,7 +452,10 @@ static void app_render_if_dirty(void) {
          * so it costs no extra refresh. WATCHFACE state doesn't get one
          * - once a real watchface is installed this is meant to look
          * like a normal watchface, not a debug build. */
-        if (L.state == KB_LSTATE_APP) {
+        /* Bring-up label - not over the system Complications, which
+         * carry their own title and an action bar exactly where this
+         * label would land. */
+        if (L.state == KB_LSTATE_APP && strncmp(L.app_id, "kaliber.system.", 15) != 0) {
             gfx_screens_draw_app_label(&ctx, L.app_id);
         }
         if (jw_ui_take_dirty()) {
@@ -458,7 +477,37 @@ static void app_suspend_and_sleep(void) {
     kb_launcher_state_set(L.state);
     if (was_app) draw_wake_check_screen("IDLE: APP->FACE OK");
     teardown_engine_if_running();
+    werk_port_flush();     /* alarms/settings/steps survive the sleep */
     kb_power_deep_sleep(); /* no return */
+}
+
+/* Werk events (alarm rang, countdown finished, day rollover, goal) go to
+ * the running app as onEvent JSON, and an alarm or timer always buzzes,
+ * whatever is on screen. The full-screen system overlay that also shows
+ * them outside their own app is wave B (unification.md §8). */
+static int werk_dispatch(void) {
+    werk_event_t ev[8];
+    int n = werk_port_poll(ev, 8);
+    for (int i = 0; i < n; i++) {
+        ESP_LOGI(TAG, "werk: %s %d", werk_event_name(ev[i].type), ev[i].id);
+        if (ev[i].type == WERK_EV_ALARM || ev[i].type == WERK_EV_TIMER_DONE) {
+            const board_desc_t *b = board_get();
+            if (b->vibrator->start) b->vibrator->start();   /* stopped below */
+        }
+        if (L.app_ok) {
+            char json[64];
+            snprintf(json, sizeof json, "{\"type\":\"%s\",\"id\":%d}",
+                     werk_event_name(ev[i].type), ev[i].id);
+            if (js_call_hook(L.eng, JS_HOOK_ON_EVENT, json, NULL) != JS_OK) app_fail("werk event");
+        }
+    }
+    if (n) {
+        /* A fixed short buzz from the launcher itself - an app that wants
+         * a pattern uses jw.device, under its own safety ceiling. */
+        const board_desc_t *b = board_get();
+        if (b->vibrator->stop) { vTaskDelay(pdMS_TO_TICKS(400)); b->vibrator->stop(); }
+    }
+    return n;
 }
 
 /* -------------------------------------------------------------- js_task */
@@ -503,17 +552,36 @@ static void dispatch(const event_t *ev, const char *src) {
         /* Not consumed for navigation (see the comment above), but still
          * real user activity - resets the idle timer same as a button
          * press would (project chat 2026-09-30), so a tap that doesn't
-         * do anything visible still counts as "someone's there." */
+         * do anything visible still counts as "someone's there."
+         *
+         * In APP state the tap goes to the app (unification wave A - the
+         * system Complications are touch UIs), in panel pixels: the bus
+         * carries permille so no board resolution crosses the HAL, this
+         * is the one place it's turned back into what jw.ui draws in. */
         kb_power_touch();
-        return;
+        if (L.state != KB_LSTATE_APP) return;
+        {
+            const board_desc_t *bd = board_get();
+            unsigned px = (ev->arg >> 16) * bd->caps.disp_w / 1000;
+            unsigned py = (ev->arg & 0xFFFF) * bd->caps.disp_h / 1000;
+            snprintf(json, sizeof json, "{\"type\":\"tap\",\"x\":%u,\"y\":%u}", px, py);
+        }
+        break;
     case EV_TOUCH_SWIPE: {
         kb_power_touch();
         if ((kb_swipe_dir_t)ev->arg == KB_SWIPE_RIGHT) {
             kb_button_t synth = (L.state == KB_LSTATE_WATCHFACE) ? KB_BTN_SELECT : KB_BTN_BACK;
             event_t synth_ev = { .type = EV_BUTTON, .arg = synth };
             dispatch(&synth_ev, "touch-swipe");
+            return;
         }
-        return;
+        /* Right stays the system back/menu gesture; the other three
+         * belong to the app (list scrolling, pages). */
+        if (L.state != KB_LSTATE_APP) return;
+        static const char *const DIRS[] = { "up", "down", "left", "right" };
+        snprintf(json, sizeof json, "{\"type\":\"swipe\",\"dir\":\"%s\"}",
+                 ev->arg < 4 ? DIRS[ev->arg] : "?");
+        break;
     }
     case EV_BUTTON:
         kb_power_touch();
@@ -625,6 +693,10 @@ static void js_task(void *arg) {
     gfx_ctx_t boot_ctx = { .fb = L.fb, .board = b, .origin_y = 0, .height = boot_h };
     jw_ui_bind_fb(&boot_ctx);
 
+    /* Werk before the first frame: the face may show steps/weather and
+     * the stored UTC offset decides what localtime() says. */
+    werk_port_init();
+
     /* Launcher state (docs/design/launcher-states.md §1): resolved once
      * per wake, before anything renders. The only rule applied here -
      * everything else is a live-session transition, handled in
@@ -661,15 +733,28 @@ static void js_task(void *arg) {
     ESP_LOGI(TAG, "engine path: wake-to-render %lld us, free heap %u B",
              (long long)(esp_timer_get_time() - t0), (unsigned)esp_get_free_heap_size());
 
+    /* Deep-sleep boards run the gear train once per wake (the tick wake
+     * is minute-aligned, which is all an alarm needs); always-on boards
+     * wake the loop at least once a second for it. */
+    werk_dispatch();
+    app_render_if_dirty();
+
     event_t ev;
     for (;;) {
         uint32_t to = L.app_ok ? js_next_timer_ms(L.eng) : UINT32_MAX;
-        if (kb_bus_receive(&ev, to)) {
+        if (!b->caps.sleep_model_deep && to > 1000) to = 1000;
+        bool got = kb_bus_receive(&ev, to);
+        /* The 1 s cap above is for Werk's sake only - a wake-up that
+         * found no event, no due JS timer and no Werk event renders
+         * nothing (app_render_if_dirty() runs every onRender stripe). */
+        bool timer_due = !got && L.app_ok && js_next_timer_ms(L.eng) == 0;
+        if (got) {
             dispatch(&ev, "bus-event");
-        } else if (L.app_ok) {
+        } else if (timer_due) {
             js_dispatch_timers(L.eng);
         }
-        app_render_if_dirty();
+        int werk_n = werk_dispatch();
+        if (got || timer_due || werk_n) app_render_if_dirty();
         if (!b->caps.sleep_model_deep) kb_power_idle();
     }
 }

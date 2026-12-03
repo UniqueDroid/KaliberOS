@@ -27,6 +27,8 @@
 #include "unruh/engine.h"
 #include "quickjs.h"
 #include "cadran/cadran.h"
+#include "werk/health.h"
+#include "werk/settings.h"
 
 /* --------------------------------------------------------------- Time */
 
@@ -157,14 +159,17 @@ static JSValue step_get_current(JSContext *ctx, JSValueConst t, int argc, JSValu
     (void)t; (void)argc; (void)argv;
     const board_desc_t *b = board_get();
     if (!b->sensors->step_count) return JS_NULL;
-    return JS_NewInt32(ctx, b->sensors->step_count());
+    /* Same value as Cadran's steps.count provider (js-api.md §4a):
+     * today's total from werk/health, not the sensor's raw counter. */
+    return JS_NewInt32(ctx, (int32_t)werk_health_today());
 }
 
 static JSValue step_get_target(JSContext *ctx, JSValueConst t, int argc, JSValueConst *argv) {
     (void)t; (void)argc; (void)argv;
     const board_desc_t *b = board_get();
-    if (!b->sensors->step_target) return JS_NULL;
-    return JS_NewInt32(ctx, b->sensors->step_target());
+    if (!b->sensors->step_count) return JS_NULL;
+    return JS_NewInt32(ctx, b->sensors->step_target ? b->sensors->step_target()
+                                                    : werk_settings()->step_goal);
 }
 
 static JSValue sensors_step_factory(JSContext *ctx, JSValueConst t, int argc, JSValueConst *argv) {

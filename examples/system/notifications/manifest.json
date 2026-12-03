@@ -1,0 +1,8 @@
+{
+  "id": "kaliber.system.notifications",
+  "version": "1.0.0",
+  "type": "app",
+  "name": "Notifications",
+  "permissions": ["notify"],
+  "include": ["../_kit/kit.js"]
+}

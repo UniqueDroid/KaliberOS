@@ -6,5 +6,5 @@ idf_component_register(
     SRCS "loader.c" "render.c" "providers.c" "selftest.c"
     INCLUDE_DIRS "include"
     PRIV_INCLUDE_DIRS "."
-    REQUIRES board_hal gfx
+    REQUIRES board_hal gfx werk
 )

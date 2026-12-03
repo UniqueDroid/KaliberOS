@@ -1,0 +1,17 @@
+time 2026-12-03 09:00:00
+render notifications_0_empty
+notify Signal|Anna|Are we still on for lunch at noon? I can bring the prototype board.
+wait 120000
+notify Mail|Build 1432 passed|kaliber CI: all host tests green on feature/unification-werk
+wait 600000
+notify Calendar|Standup|in 10 minutes, room Unruh
+render notifications_1_list
+expect jw.notify.unread() === 3
+# open the oldest (third row)
+tap 200 230
+expect jw.notify.unread() === 2
+render notifications_2_detail
+tap 100 470
+expect jw.notify.list().length === 2
+tap 205 470
+expect jw.notify.list().length === 0

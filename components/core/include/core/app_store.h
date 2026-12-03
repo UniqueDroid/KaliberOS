@@ -42,6 +42,16 @@ typedef struct {
      * first wave, kept out of "sensors" so a read-only face doesn't need
      * to declare a permission it never uses, and vice versa. */
     bool          perm_device;
+    /* Werk facades - one permission per jw.* module (docs/concept/
+     * unification.md §5). Functions inside a module that touch other
+     * apps' data or system state additionally require the reserved
+     * kaliber.system.* id namespace (unruh/modules/js_werk.c). */
+    bool          perm_alarm;
+    bool          perm_chrono;
+    bool          perm_notify;
+    bool          perm_health;
+    bool          perm_settings;
+    bool          perm_weather;
     /* entry file for the engine this board runs, resolved at load time */
     char          entry[32];
 } kb_manifest_t;

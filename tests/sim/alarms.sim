@@ -1,0 +1,32 @@
+time 2026-12-03 06:40:00
+alarm 7 0 31 Work
+alarm 9 30 96 Weekend
+alarm 13 15 0 Lunch
+render alarms_0_list
+# toggle the lunch alarm off via its switch
+tap 370 230
+expect jw.alarm.get(2).enabled === false
+# open "Work" for editing, move to 06:45, add Saturday
+tap 100 100
+expect jw.alarm.list().length === 3
+tap 120 240
+tap 300 240
+tap 300 240
+tap 300 240
+tap 280 310
+render alarms_1_edit
+tap 100 470
+expect jw.alarm.get(0).hour === 6 && jw.alarm.get(0).minute === 45
+expect jw.alarm.get(0).days === (31 | 32)
+# add a new one with the bar
+tap 205 470
+tap 100 470
+expect jw.alarm.list().length === 4
+# 06:45 on a Thursday rings (alarm 0)
+wait 300000
+render alarms_2_ringing
+tap 300 470
+expect jw.alarm.get(0).snoozed === true
+expect jw.alarm.next().id === 0
+wait 600000
+expect jw.alarm.get(0).snoozed === false

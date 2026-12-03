@@ -366,12 +366,16 @@ static const vibrator_ops_t vibrator_ops = { 0 };
 
 /* ------------------------------------------------------------ descriptor */
 
+/* No RTC chip - see board.h's rtc_ops_t comment. */
+static const rtc_ops_t rtc_ops = { 0 };
+
 static const board_desc_t desc = {
     .name     = "watchy_v3",
     .display  = &disp_ops,
     .input    = &input_ops,
     .sensors  = &sensor_ops,
     .vibrator = &vibrator_ops,
+    .rtc      = &rtc_ops,
     .power    = &power_ops,
     .caps = {
         /* ESP32-S3FN8 (per watchy.sqfmi.com/docs/hardware's revision
