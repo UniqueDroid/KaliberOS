@@ -38,8 +38,8 @@ ported by *function*, not by code. This concept builds on that.
 ## 2. Guiding decisions
 
 1. **KaliberOS is the single home.** Everything new lands here. `esp-watchos`
-   is frozen as a reference once its features are covered (§7) — archiving
-   it on GitHub is a **[Jan]** decision, not done by this branch.
+   is archived (decided 2026-12-03; its README points here) and stays
+   readable as the reference for the parts §7 still has to port.
 2. **C6 AMOLED is the reference board** (410×502 RGB565, touch, always-on,
    no PSRAM). Watchy v3 was dropped (see above).
 3. **hellowatch3 is a spec, not a code donor.** The JieLi/pi32v2 code doesn't
@@ -167,6 +167,10 @@ Language packs (`type: language`) map to `werk/i18n` system strings.
 
 ## 6. Brücke — the companion bridge (wave C, design only)
 
+Protocol draft: [`bruecke-protocol.md`](bruecke-protocol.md). Decided
+2026-12-03: a **new Android app** speaks it (not the patched openWatchOS
+APK); it is meant to serve openWatchOS's own M78 firmware later too.
+
 Modeled on openWatchOS's proven split: the watch never holds API keys or
 talks to the internet for an app; the phone does, under a per-app host
 allow-list.
@@ -177,8 +181,8 @@ allow-list.
   `weather` (push → `werk/weather`), `app` (per-app message, delivered to
   that app's `onEvent`), `install` (package transfer, same HMAC check as
   `net_svc`), `cmd` (music, find phone, camera shutter).
-- Phone side: a fresh app (the M78 companion is a patched DeeFit APK and
-  stays with hellowatch3) — its scope is a **[Jan]** decision.
+- Phone side: a new app (decided, see `bruecke-protocol.md` §8); the
+  patched DeeFit APK stays with hellowatch3 for the stock M78 firmware.
 
 Until then, WiFi can cover the same ground: `net_svc` gets `POST /notify`
 and `POST /weather` next to `/install` and `/time` (wave C). Those handlers
@@ -274,9 +278,8 @@ left for Jan to decide.
 ## 10. Open decisions for Jan
 
 0. Enlarge the app partitions (see above)?
-1. Archive `esp-watchos` once wave C covers its WiFi/network tools?
-2. Brücke phone side: new minimal Android app, or extend the openWatchOS
-   APK work from hellowatch3?
+1. ~~Archive `esp-watchos`?~~ Yes (2026-12-03).
+2. ~~Brücke phone side?~~ New app, `bruecke-protocol.md` (2026-12-03).
 3. Merge order: this branch to `main` after review on the C6 (the board
    code is written against datasheets and needs a hardware check).
 4. Reserved system namespace `kaliber.system.*` for apps that may write
