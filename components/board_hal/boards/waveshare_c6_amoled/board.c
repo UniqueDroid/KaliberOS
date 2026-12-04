@@ -780,7 +780,13 @@ static void imu_init(void) {
  * (base-system.md §1's "??:??" after power loss). Register layout from
  * the NXP datasheet; the same chip esp-watchos's rtc_shared drives
  * through Waveshare's component, re-implemented here on the existing
- * bus without that dependency. Stores UTC. NOT YET HARDWARE-VERIFIED. */
+ * bus without that dependency. Stores UTC.
+ *
+ * Year register: Waveshare's waveshare/pcf85063a component (their demo
+ * firmware, esp-watchos) stores year - 1970, not year - 2000. KaliberOS
+ * uses the same so the time survives a switch between firmwares - the
+ * first device showed 2056 (2026 read as 20xx) before this. */
+#define PCF_YEAR_BASE 1970
 #define PCF_ADDR      0x51
 #define PCF_SECONDS   0x04   /* bit 7: OS, oscillator stopped -> time invalid */
 
@@ -798,7 +804,7 @@ static esp_err_t rtc_read(int64_t *utc) {
     struct tm t = {
         .tm_sec = bcd2bin(r[0] & 0x7F), .tm_min = bcd2bin(r[1] & 0x7F),
         .tm_hour = bcd2bin(r[2] & 0x3F), .tm_mday = bcd2bin(r[3] & 0x3F),
-        .tm_mon = bcd2bin(r[5] & 0x1F) - 1, .tm_year = bcd2bin(r[6]) + 100,
+        .tm_mon = bcd2bin(r[5] & 0x1F) - 1, .tm_year = bcd2bin(r[6]) + PCF_YEAR_BASE - 1900,
     };
     /* UTC conversion without timegm()/TZ: days-from-civil, same algorithm
      * as werk_from_civil(), duplicated because board_hal doesn't depend
@@ -817,10 +823,11 @@ static esp_err_t rtc_write(int64_t utc) {
     time_t tt = (time_t)utc;
     struct tm t;
     gmtime_r(&tt, &t);
-    if (t.tm_year < 100 || t.tm_year > 199) return ESP_ERR_INVALID_ARG;  /* chip holds 2000-2099 */
+    int yr = t.tm_year + 1900 - PCF_YEAR_BASE;
+    if (yr < 0 || yr > 99) return ESP_ERR_INVALID_ARG;   /* chip holds 1970-2069 */
     uint8_t w[8] = {
         PCF_SECONDS, bin2bcd(t.tm_sec), bin2bcd(t.tm_min), bin2bcd(t.tm_hour),
-        bin2bcd(t.tm_mday), (uint8_t)t.tm_wday, bin2bcd(t.tm_mon + 1), bin2bcd(t.tm_year - 100),
+        bin2bcd(t.tm_mday), (uint8_t)t.tm_wday, bin2bcd(t.tm_mon + 1), bin2bcd(yr),
     };   /* writing seconds also clears the OS flag */
     return i2c_master_transmit(s_pcf_dev, w, sizeof w, 100);
 }

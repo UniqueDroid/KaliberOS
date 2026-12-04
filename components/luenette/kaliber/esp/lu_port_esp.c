@@ -18,7 +18,7 @@
 
 static const char *TAG = "luenette";
 
-#define BUF_ROWS 40
+#define BUF_ROWS 32   /* = the QSPI bus's max transfer (board.c), one DMA per flush */
 
 static lv_display_t *s_disp;
 static uint8_t *s_buf;
@@ -33,6 +33,19 @@ static void flush_cb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
     b->display->blit_region(a->x1, a->y1, w, h, px);
     if (lv_display_flush_is_last(d)) b->display->end_frame(false);
     lv_display_flush_ready(d);
+}
+
+/* The CO5300/SH8601 only takes windows that start on an even column/row
+ * and span an even number of them; an odd area lands shifted by a pixel
+ * - the torn row edges, sheared digits and half-drawn icons on the first
+ * device photos (2026-12-04). The JS stripe path never hit this, it always
+ * sent whole 410-px rows from row 0 in steps of 32. */
+static void rounder_cb(lv_event_t *e) {
+    lv_area_t *a = lv_event_get_param(e);
+    a->x1 &= ~1;
+    a->y1 &= ~1;
+    a->x2 |= 1;
+    a->y2 |= 1;
 }
 
 static void touch_cb(lv_indev_t *in, lv_indev_data_t *data) {
@@ -55,6 +68,7 @@ esp_err_t lu_port_start(void) {
     if (!s_buf) { ESP_LOGE(TAG, "no RAM for the %u B draw buffer", (unsigned)sz); return ESP_ERR_NO_MEM; }
     lv_display_set_buffers(s_disp, s_buf, NULL, sz, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(s_disp, flush_cb);
+    lv_display_add_event_cb(s_disp, rounder_cb, LV_EVENT_INVALIDATE_AREA, NULL);
     lv_indev_t *in = lv_indev_create();
     lv_indev_set_type(in, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(in, touch_cb);
