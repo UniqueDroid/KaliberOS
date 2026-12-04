@@ -187,6 +187,5 @@ hardware**:
 
 Memory: static DRAM 264 KB of 452 KB with NimBLE linked in; heap left
 for NimBLE + LVGL + QuickJS has to be measured on the device (first
-hardware test). WiFi sync (BOOT button) and the bridge run side by side
-in this build - if the heap is too tight, the bridge must stop while
-sync mode runs.
+hardware test). The WiFi sync mode is gone
+since 2026-12-04 (`net_svc` removed) - the bridge is the only way in.
