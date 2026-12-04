@@ -30,38 +30,65 @@ N500 = "#9b9797"       # ambient ink (neutral 500)
 RUBY_AMB = "#ff9783"   # ambient accent (accent 400)
 
 # ── mark geometry, 96 x 96 unit field ──
+# Soft cut: every stroke ends and turns round (cap radius = half the stroke),
+# and the stone is a round jewel bearing with its pivot hole, as a real
+# ruby in a Kaliber — no hard corners anywhere in the mark.
 # Regular cut: stroke 8 (1:12, same ratio as the 2px/24px Lucide icons).
-STEM = (24, 16, 8, 64)
-ARMS = "70.34,16 81.66,16 49.66,48 81.66,80 70.34,80 38.34,48"
-STONE = "44,36 56,48 44,60 32,48"
-# 1-bit halo: the stone grown by a 3-unit gap (3 * sqrt 2 on the diagonal).
-HALO = "44,31.76 60.24,48 44,64.24 27.76,48"
-HALO_S = "44,29.76 62.24,48 44,66.24 25.76,48"
-# Small cut (<= 32 px): stroke 12, stone 28.
-STEM_S = (20, 16, 12, 64)
-ARMS_S = "63.51,16 80.49,16 48.49,48 80.49,80 63.51,80 31.51,48"
-STONE_S = "44,34 58,48 44,62 30,48"
+REG = dict(sx=26.5, stroke=8, top=20, bot=76, r=11, hole=3.5)
+# Small cut (<= 32 px): stroke 12, stone r 13, no pivot hole (it would fill in).
+SMALL = dict(sx=25.5, stroke=12, top=22, bot=74, r=13, hole=0)
+GAP_1BIT = 3  # 1-bit: ground ring around the stone
+
+
+def geom(small=False):
+    g = dict(SMALL if small else REG)
+    half = g["stroke"] / 2
+    g["cx"] = g["sx"] + half + g["r"]          # stone touches the stem
+    reach = 48 - g["top"]                       # arms run at 45 degrees
+    g["ax"] = g["cx"] + reach                   # arm end x
+    g["right"] = g["ax"] + half                 # glyph right edge
+    return g
+
+
+def circle_d(cx, cy, r):
+    return (f"M{cx - r:g} {cy:g}a{r:g} {r:g} 0 1 0 {2 * r:g} 0"
+            f"a{r:g} {r:g} 0 1 0 {-2 * r:g} 0z")
+
+
+def stone_d(g, grow=0):
+    d = circle_d(g["cx"], 48, g["r"] + grow)
+    if g["hole"] and not grow:
+        d += circle_d(g["cx"], 48, g["hole"])
+    return d
 
 
 def mark_shapes(ink, stone, small=False, mono=False, dx=0.0):
-    x, y, w, h = STEM_S if small else STEM
-    arms = ARMS_S if small else ARMS
-    st = STONE_S if small else STONE
+    g0 = geom(small)
+    sw = g0["stroke"]
+    # Arms end on the stone's rim, so the pivot hole stays clear.
+    e = round(g0["r"] / 2 ** 0.5, 2)
+    ex = g0["cx"] + e
     g = f'<g transform="translate({dx:g} 0)">' if dx else "<g>"
-    g += f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{ink}"/>'
-    g += f'<polygon points="{arms}" fill="{ink}"/>'
+    g += (f'<g fill="none" stroke="{ink}" stroke-width="{sw:g}" '
+          f'stroke-linecap="round" stroke-linejoin="round">'
+          f'<path d="M{g0["sx"]:g} {g0["top"]:g}V{g0["bot"]:g}"/>'
+          f'<path d="M{g0["ax"]:g} {g0["top"]:g}L{ex:g} {48 - e:g}M{ex:g} {48 + e:g}L{g0["ax"]:g} {g0["bot"]:g}"/></g>')
     if mono:
-        # 1-bit (e-ink): solid stone set into the K by a 3-unit ground gap,
+        # 1-bit (e-ink): solid stone set into the K by a ground ring,
         # so it stays distinct without colour. `stone` is the ground colour here.
-        halo = HALO_S if small else HALO
-        g += f'<polygon points="{halo}" fill="{stone}"/><polygon points="{st}" fill="{ink}"/>'
+        g += f'<path d="{stone_d(g0, GAP_1BIT)}" fill="{stone}"/>'
+        g += f'<path d="{stone_d(g0)}" fill="{ink}" fill-rule="evenodd"/>'
     else:
-        g += f'<polygon points="{st}" fill="{stone}"/>'
+        g += f'<path d="{stone_d(g0)}" fill="{stone}" fill-rule="evenodd"/>'
     return g + "</g>"
 
 
-def svg(w, h, body, title, bg=None):
-    rect = f'<rect width="{w:g}" height="{h:g}" fill="{bg}"/>' if bg else ""
+ICON_RADIUS = 22  # app icon field corner radius (~23 %, like a phone launcher)
+
+
+def svg(w, h, body, title, bg=None, rx=0):
+    rr = f' rx="{rx:g}"' if rx else ""
+    rect = f'<rect width="{w:g}" height="{h:g}"{rr} fill="{bg}"/>' if bg else ""
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w:g} {h:g}" '
         f'width="{w:g}" height="{h:g}" role="img" aria-label="{title}">'
@@ -102,6 +129,40 @@ class Wordmark:
         return "".join(out), x - self.TRACK * self.upem * self.scale
 
 
+def text_paths(wm, runs, x0, baseline, size, fill, track=-0.03):
+    """Outline `runs` [(text, weight)] at a font size in px (not cap height)."""
+    out, x = [], x0
+    s = size / wm.upem
+    for text, wt in runs:
+        f = wm.fonts.get(wt)
+        cmap, gs, hmtx = f.getBestCmap(), f.getGlyphSet(), f["hmtx"]
+        for ch in text:
+            name = cmap[ord(ch)]
+            pen = SVGPathPen(gs)
+            gs[name].draw(TransformPen(pen, (s, 0, 0, -s, x, baseline)))
+            d = pen.getCommands()
+            if d:
+                out.append(f'<path d="{d}" fill="{fill}"/>')
+            x += hmtx[name][0] * s + track * size
+    return "".join(out)
+
+
+TAGLINE = "A JS app framework for ESP32 watches and devices."
+
+
+def banner(wm, ground, ink, muted, slab, jewel):
+    """README header, 960 x 288 — same composition as the design system's cover."""
+    b = f'<rect width="960" height="288" fill="{ground}"/>'
+    b += f'<rect x="528" y="-24" width="192" height="336" rx="22" fill="{slab}"/>'
+    b += (f'<g stroke="{slab}" stroke-width="48" stroke-linecap="round">'
+          '<line x1="843" y1="93" x2="936" y2="0"/><line x1="843" y1="195" x2="912" y2="264"/></g>')
+    b += f'<circle cx="792" cy="144" r="72" fill="{RUBY}"/><circle cx="792" cy="144" r="20" fill="{ground}"/>'
+    b += "".join(f'<circle cx="600" cy="{y}" r="12" fill="{jewel}"/>' for y in (72, 144, 216))
+    b += text_paths(wm, (("Kaliber", 800), ("OS", 400)), 40, 196, 80, ink)
+    b += text_paths(wm, ((TAGLINE, 400),), 40, 243, 14, muted, track=0)
+    return b
+
+
 def write(name, data):
     path = os.path.join(OUT, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -119,8 +180,8 @@ def main(ttf):
     write("mark/kaliberos-mark-small.svg", svg(96, 96, mark_shapes(INK, RUBY, small=True), "KaliberOS"))
 
     # app icon: ink field, ground mark
-    write("icon/kaliberos-icon.svg", svg(96, 96, mark_shapes(GROUND, RUBY), "KaliberOS", bg=INK))
-    write("icon/kaliberos-icon-small.svg", svg(96, 96, mark_shapes(GROUND, RUBY, small=True), "KaliberOS", bg=INK))
+    write("icon/kaliberos-icon.svg", svg(96, 96, mark_shapes(GROUND, RUBY), "KaliberOS", bg=INK, rx=ICON_RADIUS))
+    write("icon/kaliberos-icon-small.svg", svg(96, 96, mark_shapes(GROUND, RUBY, small=True), "KaliberOS", bg=INK, rx=ICON_RADIUS))
 
     # wordmark + lockups
     wm = Wordmark(ttf)
@@ -133,15 +194,26 @@ def main(ttf):
         body, end = wm.paths(0, baseline, ink)
         write(f"wordmark/kaliberos-wordmark{variant}.svg",
               svg(round(end, 2), 96, body, "KaliberOS"))
-        # Lockup: gap from glyph edge (81.66) to text = stone width (24).
-        tx = 81.66 + 24
+        # Lockup: gap from glyph edge to text = stone diameter.
+        g = geom()
+        tx = g["right"] + 2 * g["r"]
         body, end = wm.paths(tx, baseline, ink)
-        width = round(end + 16, 2)  # 16 units clear space at the right, as at the left of the glyph
+        clear = g["sx"] - g["stroke"] / 2  # same clear space right as left of the glyph
+        width = round(end + clear, 2)
         write(f"lockup/kaliberos-lockup{variant}.svg",
               svg(width, 96, mark_shapes(ink, stone, mono=mono) + body, "KaliberOS"))
+
+
+def main_banner(ttf):
+    wm = Wordmark(ttf)
+    write("banner/kaliberos-banner.svg",
+          svg(960, 288, banner(wm, GROUND, INK, "#605d5d", INK, RUBY_AMB), "KaliberOS — " + TAGLINE))
+    write("banner/kaliberos-banner-dark.svg",
+          svg(960, 288, banner(wm, "#000000", GROUND, N500, N900, RUBY_AMB), "KaliberOS — " + TAGLINE))
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     main(sys.argv[1])
+    main_banner(sys.argv[1])

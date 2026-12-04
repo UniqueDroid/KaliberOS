@@ -1,4 +1,7 @@
-# KaliberOS
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branding/banner/kaliberos-banner-dark.svg">
+  <img src="branding/banner/kaliberos-banner.svg" alt="KaliberOS — A JS app framework for ESP32 watches and devices." width="100%">
+</picture>
 
 A JS app framework for ESP32 watches and devices. The *Kaliber* is the
 movement — firmware, RTOS base, and runtime. Apps are called
