@@ -870,6 +870,7 @@ static const board_desc_t desc = {
          * init/WiFi-init/framebuffer-stripe-alloc on real hardware and
          * revisit this number from that, not the other way around. */
         .has_psram        = false,
+        .has_heart_rate   = false,
         /* 64 KB (this file's first guess) made js_create() fail outright
          * on real hardware (project chat 2026-09-05: JS_NewRuntime2/
          * JS_NewContext returning NULL, no further detail logged at that

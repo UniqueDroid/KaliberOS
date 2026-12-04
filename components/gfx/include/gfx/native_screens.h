@@ -76,12 +76,6 @@ void gfx_screens_draw_wake_check(const gfx_ctx_t *ctx, const char *msg);
  * Now anchored bottom-left, relative to this board's own panel. */
 void gfx_screens_draw_app_label(const gfx_ctx_t *ctx, const char *app_id);
 
-/* net_svc's sync-mode screen: SYNC headline + SSID/PASS/IP/KEY detail
- * lines (KEY wrapped 16 chars/line across 4 lines - 64 hex chars never
- * fits one line on either board). */
-void gfx_screens_draw_sync(const gfx_ctx_t *ctx, const char *ssid,
-                            const char *pass, const char *ip, const char *key);
-
 #ifdef __cplusplus
 }
 #endif

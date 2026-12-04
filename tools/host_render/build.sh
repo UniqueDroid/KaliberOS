@@ -8,7 +8,6 @@ OUT="${1:-$ROOT/tools/host_render/out}"
 mkdir -p "$OUT"
 
 gcc -std=gnu11 -D_DEFAULT_SOURCE -Wall -Wextra -O1 -g \
-    -DCONFIG_KALIBER_NET_AP_PASSWORD='""' \
     -I "$ROOT/tools/host_render/stub" \
     -I "$ROOT/components/board_hal/include" \
     -I "$ROOT/components/gfx/include" \

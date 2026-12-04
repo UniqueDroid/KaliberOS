@@ -22,6 +22,8 @@ static lv_obj_t *date_l, *pwr_l, *time_l, *sec_l, *bar, *val[4];
 
 static void open_activity(lv_event_t *e) { LV_UNUSED(e); ow_ui_show(OW_TILE_ACTIVITY); }
 static void open_heart(lv_event_t *e) { LV_UNUSED(e); ow_app_open(ow_app_find("heart"), 0); }
+static void open_weather(lv_event_t *e) { LV_UNUSED(e); ow_app_open(ow_app_find("weather"), 0); }
+static int has_hr;   /* no sensor: the second tile is the weather instead of "--" */
 static void open_settings(lv_event_t *e) { LV_UNUSED(e); ow_app_open(ow_app_find("settings"), 0); }
 
 static lv_obj_t *mono(lv_obj_t *p, const lv_font_t *f, uint32_t c, const char *t) {
@@ -66,7 +68,8 @@ void lu_face_create(lv_obj_t *parent) {
     lv_obj_set_style_radius(bar, 3, LV_PART_MAIN);
     lv_obj_set_style_radius(bar, 3, LV_PART_INDICATOR);
 
-    static const char *const CAP[4] = { "STEPS", "PULSE", "KCAL", "KM" };
+    has_hr = lu_platform_has_heart();
+    const char *const CAP[4] = { "STEPS", has_hr ? "PULSE" : "TEMP", "KCAL", "KM" };
     const int tw = (W - 2 * M - 14) / 2, th = 84;
     for (int i = 0; i < 4; i++) {
         lv_obj_t *t = lv_obj_create(parent);
@@ -81,7 +84,7 @@ void lu_face_create(lv_obj_t *parent) {
         lv_obj_set_clickable(t, true);
         lv_obj_set_scrollable(t, false);
         if (i == 0 || i == 2) lv_obj_add_event_cb(t, open_activity, LV_EVENT_SHORT_CLICKED, 0);
-        if (i == 1) lv_obj_add_event_cb(t, open_heart, LV_EVENT_SHORT_CLICKED, 0);
+        if (i == 1) lv_obj_add_event_cb(t, has_hr ? open_heart : open_weather, LV_EVENT_SHORT_CLICKED, 0);
         lv_obj_t *c = mono(t, &ow_font_20, DIM, CAP[i]);
         lv_obj_set_pos(c, 14, 8);
         val[i] = ow_label(t, &ow_font_40, 0xFFFFFF, "");
@@ -105,7 +108,8 @@ void lu_face_update(const owf_values *v) {
     if (v->battery) lv_label_set_text_fmt(pwr_l, "PWR %u%%", v->battery);
     else lv_label_set_text(pwr_l, "PWR --");
     lv_label_set_text_fmt(val[0], "%lu", (unsigned long)v->steps);
-    if (v->heart) lv_label_set_text_fmt(val[1], "%lu", (unsigned long)v->heart);
+    if (has_hr && v->heart) lv_label_set_text_fmt(val[1], "%lu", (unsigned long)v->heart);
+    else if (!has_hr && ow_ui_state()->weather.valid) lv_label_set_text_fmt(val[1], "%d°", v->temperature);
     else lv_label_set_text(val[1], "--");
     lv_label_set_text_fmt(val[2], "%lu", (unsigned long)v->kcal);
     lv_label_set_text_fmt(val[3], "%lu.%02lu", (unsigned long)(v->distance_m / 1000),

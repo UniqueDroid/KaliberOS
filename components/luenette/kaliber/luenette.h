@@ -18,7 +18,7 @@
 #include "werk/werk.h"
 #include "../owf/owf.h"
 
-#define LU_VERSION "0.3.0-beta.1"
+#define LU_VERSION "0.3.0-beta.2"
 #ifndef LU_BOARD
 #define LU_BOARD "ESP32-C6 AMOLED"
 #endif
@@ -37,6 +37,7 @@ void lu_tick(void);
 void lu_werk_event(const werk_event_t *ev);
 /* Back to the watch face, every app closed (e.g. idle timeout). */
 void lu_home(void);
+void lu_back(void);          /* close the open page; on none: home */
 
 /* --------------------------------- provided by the platform (hooks) */
 
@@ -66,6 +67,9 @@ int      lu_platform_send(const char *channel, const char *text, unsigned len); 
 int      lu_platform_link(void);
 uint32_t lu_platform_passkey(void);
 void     lu_platform_forget(void);   /* drop the pairing */
+/* 1 if the board has a heart-rate sensor: without one there is no pulse
+ * app, no pulse ring and no pulse tile - nothing that can only say "--". */
+int      lu_platform_has_heart(void);
 
 /* ------------------------------------------ the launcher tells the UI */
 

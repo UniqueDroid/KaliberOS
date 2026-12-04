@@ -285,6 +285,13 @@ Firmware image: 2.10 MB at the time of wave A2.
 | `atelier pack` puts a companion script into the `.comp` | `tools/atelier/atelier.py` | `nuki` import + pack |
 | KaliberLink (Android) | `UniqueDroid/KaliberLink` | unit tests (frames, bulk with loss, signature = `atelier push`), APK build |
 
+2026-12-04 (Jan, first look at the device): the WiFi sync mode is
+removed completely (`components/net_svc`, `atelier push`, the sync
+screen) - KaliberLink does its job. BOOT is now "one step back", PWR
+"watch face". Boards declare `caps.has_heart_rate`; without it (the C6)
+there is no pulse app, the activity's third ring is the distance and the
+face's second tile the temperature.
+
 Partitions (decided 2026-12-03): two 4 MB app slots, 6 MB apps
 (`partitions.csv`). The first flash of this layout needs
 `idf.py erase-flash`; installed apps are pushed again. Image with NimBLE:

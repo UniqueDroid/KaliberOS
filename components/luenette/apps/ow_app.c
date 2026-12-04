@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "ow_app.h"
+#include "../kaliber/luenette.h"
 #include "../sys/ow_sys.h"
 #include "werk/settings.h"
 #include <stdio.h>
@@ -49,10 +50,22 @@ static const ow_app *const BUILTIN[] = { &ow_app_heart, &ow_app_weather, &ow_app
                                          &ow_app_alarm, &ow_app_notes, &ow_app_phone, &ow_app_lamp, &ow_app_faces, &ow_app_jsapps,
                                          &ow_app_settings };
 
-const ow_app *const *ow_app_builtin(unsigned *count) { *count = sizeof BUILTIN / sizeof BUILTIN[0]; return BUILTIN; }
+/* KaliberOS: apps that need hardware the board lacks are left out. */
+static const ow_app *avail[sizeof BUILTIN / sizeof BUILTIN[0]];
+static unsigned navail;
+
+static void build_avail(void) {
+    if (navail) return;
+    int heart = lu_platform_has_heart();
+    for (unsigned i = 0; i < sizeof BUILTIN / sizeof BUILTIN[0]; i++)
+        if (BUILTIN[i] != &ow_app_heart || heart) avail[navail++] = BUILTIN[i];
+}
+
+const ow_app *const *ow_app_builtin(unsigned *count) { build_avail(); *count = navail; return avail; }
 
 const ow_app *ow_app_find(const char *id) {
-    for (unsigned i = 0; i < sizeof BUILTIN / sizeof BUILTIN[0]; i++) if (!strcmp(BUILTIN[i]->id, id)) return BUILTIN[i];
+    build_avail();
+    for (unsigned i = 0; i < navail; i++) if (!strcmp(avail[i]->id, id)) return avail[i];
     return 0;
 }
 

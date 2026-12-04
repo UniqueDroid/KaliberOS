@@ -125,36 +125,3 @@ void gfx_screens_draw_app_label(const gfx_ctx_t *ctx, const char *app_id) {
      * the bottom on the C6's 502px one). */
     gfx_draw_text(ctx, margin, b->caps.disp_h - margin - 8, label, 1);
 }
-
-void gfx_screens_draw_sync(const gfx_ctx_t *ctx, const char *ssid,
-                            const char *pass, const char *ip, const char *key) {
-    const board_desc_t *b = ctx->board;
-    char line[80];
-    int margin = gfx_screen_margin(b), gap = gfx_screen_line_gap(b);
-    const gfx_font_t *dfont = gfx_detail_font(b, margin);
-    if (dfont && gap < dfont->height + 4) gap = dfont->height + 4;
-    /* Vertically centered as one block (project chat 2026-10-02 - same
-     * "pinned in a top corner" complaint the other native screens had,
-     * same fix). "SYNC" itself is drawn with the built-in 8x8 font at
-     * scale 3 (24px tall), not a gfx_font_t - block height approximates
-     * that line by its own pixel height, not a headline-font value. */
-    int block_h = 24 + gap * 10; /* SYNC headline + 3 detail lines + 4 key lines, same spacing as before */
-    int y0 = (b->caps.disp_h - block_h) / 2;
-    if (y0 < margin) y0 = margin;
-
-    gfx_draw_text(ctx, margin, y0, "SYNC", 3);
-    snprintf(line, sizeof line, "SSID: %s", ssid);
-    gfx_draw_detail_line(ctx, margin, y0 + gap * 3, line, dfont);
-    snprintf(line, sizeof line, "PASS: %s", pass);
-    gfx_draw_detail_line(ctx, margin, y0 + gap * 4, line, dfont);
-    snprintf(line, sizeof line, "IP:   %s:8080", ip);
-    gfx_draw_detail_line(ctx, margin, y0 + gap * 5, line, dfont);
-
-    char keybuf[65];
-    strncpy(keybuf, key, sizeof keybuf - 1);
-    keybuf[sizeof keybuf - 1] = '\0';
-    for (int ki = 0; ki < 4; ki++) {
-        snprintf(line, sizeof line, "%s%.16s", ki == 0 ? "KEY:  " : "      ", keybuf + ki * 16);
-        gfx_draw_detail_line(ctx, margin, y0 + gap * (7 + ki), line, dfont);
-    }
-}

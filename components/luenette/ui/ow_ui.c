@@ -204,6 +204,8 @@ static void control_create(lv_obj_t *t) {
 
 static const struct { const char *name; uint32_t colour; } ACT[3] = {
     { "Schritte", OW_GREEN }, { "kcal", OW_RED }, { "Puls", OW_ORANGE } };
+/* KaliberOS: without a pulse sensor the third ring is the distance. */
+static const char *act_name(int i) { return i == 2 && !lu_platform_has_heart() ? "Meter" : ACT[i].name; }
 
 static void activity_create(lv_obj_t *t) {
     lv_obj_t *title = ow_label(t, &ow_font_28, 0xFFFFFF, "Heute");
@@ -225,7 +227,7 @@ static void activity_create(lv_obj_t *t) {
         lv_obj_t *v = ow_label(t, &ow_font_20, ACT[i].colour, "");
         lv_obj_align(v, LV_ALIGN_BOTTOM_LEFT, OX + 24 + i * 112, -48);
         act_val[i] = v;
-        lv_obj_t *n = ow_label(t, &ow_font_20, OW_GREY, ACT[i].name);
+        lv_obj_t *n = ow_label(t, &ow_font_20, OW_GREY, act_name(i));
         lv_obj_align(n, LV_ALIGN_BOTTOM_LEFT, OX + 24 + i * 112, -20);
     }
 }
@@ -309,7 +311,9 @@ void ow_ui_update(void) {
     const uint8_t on[6] = { st->bluetooth_on, s->dnd, s->aod, st->flashlight, 1, 0 };
     for (int i = 0; i < 6; i++)
         lv_obj_set_style_bg_color(ctl_btn[i], on[i] ? hex(CTL[i].colour) : hex(0x2C2C2E), 0);
-    uint32_t val[3] = { v->steps, v->kcal, v->heart }, goal[3] = { v->step_goal, v->kcal_goal, 200 };
+    int hr = lu_platform_has_heart();
+    uint32_t val[3] = { v->steps, v->kcal, hr ? v->heart : v->distance_m },
+             goal[3] = { v->step_goal, v->kcal_goal, hr ? 200 : 5000 };
     for (int i = 0; i < 3; i++) {
         lv_arc_set_range(act_arc[i], 0, 1000);
         lv_arc_set_value(act_arc[i], goal[i] ? (int16_t)(val[i] * 1000u / goal[i] > 1000u ? 1000u : val[i] * 1000u / goal[i]) : 0);

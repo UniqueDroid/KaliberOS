@@ -96,31 +96,22 @@ idf.py set-target esp32c6        # board: waveshare_c6_amoled (default, the only
 idf.py build flash monitor
 ```
 
-## Building and pushing a Complication
+## Building and installing a Complication
 
 ```sh
 export QJSC=/path/to/qjsc          # must match the firmware's QuickJS version!
-tools/atelier/atelier.py pack examples/complications/hello --key <hexkey>
-tools/atelier/atelier.py push de.jan.hello-0.1.0.comp --host <watch-ip> --port 8080
+tools/atelier/atelier.py pack examples/complications/hello
 ```
 
-`atelier` is deliberately shaped to slot into an existing `release.sh`
-pipeline (pack → push, exit codes, no interactivity).
+The unsigned `.comp` goes onto the watch with **KaliberLink** (Android):
+"App aus Datei installieren" or its store. KaliberLink signs the package
+for the paired watch with that watch's own HMAC key (fetched once over
+the bonded Bluetooth link) and sends it over the Brücke - no WiFi, no
+key to copy by hand. The old WiFi sync mode (`net_svc`, `atelier push`)
+was removed on 2026-12-04.
 
-`push` needs the watch to actually be listening: from WATCHFACE, SELECT
-into MENU, then DOWN to open sync mode (`net_svc.c` - on-demand only as
-of 2026-09-05, no longer triggered automatically by USB alone) - the
-panel shows a SSID/password/IP screen for `KALIBER_NET_SYNC_TIMEOUT_S`
-(120s default) or until the endpoint gets a request, whichever comes
-first. `--key` must match the device's
-own HMAC key (`get_hmac_key()` in `app_store.c` - generated into NVS on
-first boot and logged once, or `KALIBER_STORE_HMAC_KEY_OVERRIDE` if
-pre-provisioned).
-
-No package signed with a stray or missing `--key` will install on a real
-device (a rejected install logged as `HMAC verification failed` is the
-store working correctly, not a bug - re-pack with `--key <your device's
-own key>`), but a freshly flashed device does show a default clock face
+A package signed for another watch will not install (a rejected install
+logged as `HMAC verification failed` is the store working correctly), but a freshly flashed device does show a default clock face
 out of the box regardless - `docs/design/launcher-states.md` §4's
 auto-install, unblocked 2026-09-05 alongside Cadran roadmap step 6 -
 signed at runtime with this device's own key, not via `--key` at all

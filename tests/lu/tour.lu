@@ -43,9 +43,6 @@ home
 open weather
 render 11_wetter
 home
-open heart
-render 12_puls
-home
 open settings
 render 13_einstellungen
 home

@@ -180,6 +180,7 @@ typedef struct {
 
     struct {
         bool             has_psram;
+        bool             has_heart_rate;   /* optical HR/SpO2 sensor (the C6 reference has none) */
         size_t           js_heap_budget;   /* bytes granted to the JS world  */
         size_t           js_task_stack;    /* bytes                          */
         js_engine_kind_t engine;

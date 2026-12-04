@@ -98,6 +98,11 @@ void lu_home(void) {
     ow_ui_show(OW_TILE_FACE);
 }
 
+void lu_back(void) {
+    if (ow_app_depth()) ow_app_back();
+    else ow_ui_show(OW_TILE_FACE);
+}
+
 /* ---------------------------------------------------- ringing alarm */
 
 static int s_ring = -1;

@@ -196,11 +196,6 @@ static void render_native_screens(const board_desc_t *b, const char *tag) {
     clear_white(fb, b); gfx_screens_draw_app_label(&ctx, "de.jan.hello");
     snprintf(name, sizeof name, "%s_app_label.png", tag); save_png(name, fb, b);
 
-    clear_white(fb, b);
-    gfx_screens_draw_sync(&ctx, "KaliberOS-CCA5", "QX7K2M9P",
-                           "192.168.4.1", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd");
-    snprintf(name, sizeof name, "%s_sync.png", tag); save_png(name, fb, b);
-
     free(fb);
 }
 

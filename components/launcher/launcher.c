@@ -45,7 +45,6 @@
 #include "launcher/launcher.h"
 #include "gfx/text.h"
 #include "gfx/native_screens.h"
-#include "net_svc/net_svc.h"
 #include "cadran/cadran.h"
 #include "werk/werk.h"
 #include "werk_port/werk_port.h"
@@ -593,6 +592,7 @@ int lu_platform_send(const char *channel, const char *text, unsigned len) {
     return bruecke_send(channel, text, len) ? 1 : 0;
 }
 int lu_platform_link(void) { return (int)bruecke_state(); }
+int lu_platform_has_heart(void) { return board_get()->caps.has_heart_rate ? 1 : 0; }
 uint32_t lu_platform_passkey(void) { return bruecke_passkey(); }
 void lu_platform_forget(void) { bruecke_forget(); }
 
@@ -758,20 +758,16 @@ static void dispatch(const event_t *ev, const char *src) {
     if (ev->type == EV_BRIDGE_BULK) { bridge_bulk(ev->arg); return; }
     /* Lünette mode: LVGL reads the touch panel itself (touch_read), the
      * classified gestures are only for the JS stripe path. The two
-     * buttons: PWR = back to the watch face, BOOT = sync mode
-     * (atelier push needs a way in without the old native menu). */
+     * buttons: PWR = straight back to the watch face, BOOT = one step
+     * back (close the open page, else home). The WiFi sync mode that used
+     * to sit on BOOT is gone (2026-12-04): apps, time, weather and
+     * firmware come from KaliberLink over the Brücke now. */
     if (L.ui && L.state != KB_LSTATE_APP) {
         if (ev->type == EV_TOUCH_TAP || ev->type == EV_TOUCH_SWIPE) { kb_power_touch(); return; }
         if (ev->type == EV_BUTTON) {
             kb_power_touch();
             if (ev->arg == KB_BTN_BACK) { lu_home(); return; }
-            if (ev->arg == KB_BTN_DOWN) {
-                kb_power_pause();
-                kb_net_svc_run_sync_mode();
-                kb_power_touch();
-                lu_port_resume();
-                return;
-            }
+            if (ev->arg == KB_BTN_DOWN) { lu_back(); return; }
             return;
         }
         if (ev->type == EV_IDLE_TIMEOUT) { if (L.state != KB_LSTATE_WATCHFACE) enter_watchface(); else lu_home(); return; }
@@ -853,27 +849,6 @@ static void dispatch(const event_t *ev, const char *src) {
         }
         if (ev->arg == KB_BTN_BACK && L.state != KB_LSTATE_WATCHFACE) {
             enter_watchface();
-            return;
-        }
-        /* Sync mode, on demand (project chat 2026-09-05) - replaces the
-         * old "every wake with USB attached" auto-trigger (main.c used
-         * to do this; retired, see that file's comment). Blocking here
-         * is fine, same as it was blocking in main.c before js_task even
-         * started: kb_net_svc_run_sync_mode() only returns once its own
-         * timeout or an install happens, and MENU has nothing else to do
-         * meanwhile. DOWN, not UP - UP is PIN_BTN_UP/GPIO0, the pin with
-         * its own documented USB-noise history (board.c), not a button
-         * worth pairing with "now go turn WiFi on". */
-        if (ev->arg == KB_BTN_DOWN && L.state == KB_LSTATE_MENU) {
-            /* Pause the idle timer for the duration - sync mode has its
-             * own 120s timeout already, a second independent one racing
-             * alongside could revert to WATCHFACE mid-transfer (project
-             * chat 2026-09-30, Simon's review). Resume with a fresh
-             * window right after, not a stale partially-elapsed one. */
-            kb_power_pause();
-            kb_net_svc_run_sync_mode();
-            kb_power_touch();
-            draw_menu_placeholder();
             return;
         }
         snprintf(json, sizeof json, "{\"type\":\"button\",\"id\":%lu}",

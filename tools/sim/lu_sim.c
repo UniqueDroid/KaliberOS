@@ -77,6 +77,7 @@ int lu_platform_send(const char *ch, const char *t, unsigned n) {
     return 1;
 }
 int lu_platform_link(void) { return sim_link; }
+int lu_platform_has_heart(void) { return 0; }   /* like the C6 reference */
 uint32_t lu_platform_passkey(void) { return sim_passkey; }
 void lu_platform_forget(void) { printf("  [bruecke: bonds cleared]\n"); sim_link = LU_LINK_ADV; }
 void lu_platform_vibrate(unsigned ms) { printf("  [vibrate %u ms]\n", ms); }
