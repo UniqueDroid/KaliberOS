@@ -20,6 +20,7 @@ reads friendly rather than hard-edged next to the UI.
 | `icon/` | App icon on an ink field with rounded corners (r 22): `kaliberos-icon`, `kaliberos-icon-small` (≤ 32 px, favicons) |
 | `wordmark/` | "Kaliber" Archivo 800 + "OS" Archivo 400, outlined (no font needed) — light, `-dark`, `-1bit` |
 | `lockup/` | Mark + wordmark, horizontal — light, `-dark`, `-1bit` |
+| `banner/` | README header 960 × 288, light and `-dark` (GitHub switches by colour scheme); same composition as the design system's cover, text outlined |
 | `png/` | Raster exports: icon 16–512, mark 512, lockup 1200 |
 | `src/` | `build_branding.py` regenerates all SVGs; `export_png.sh` the PNGs |
 

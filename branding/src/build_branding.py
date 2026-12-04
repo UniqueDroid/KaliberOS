@@ -129,6 +129,40 @@ class Wordmark:
         return "".join(out), x - self.TRACK * self.upem * self.scale
 
 
+def text_paths(wm, runs, x0, baseline, size, fill, track=-0.03):
+    """Outline `runs` [(text, weight)] at a font size in px (not cap height)."""
+    out, x = [], x0
+    s = size / wm.upem
+    for text, wt in runs:
+        f = wm.fonts.get(wt)
+        cmap, gs, hmtx = f.getBestCmap(), f.getGlyphSet(), f["hmtx"]
+        for ch in text:
+            name = cmap[ord(ch)]
+            pen = SVGPathPen(gs)
+            gs[name].draw(TransformPen(pen, (s, 0, 0, -s, x, baseline)))
+            d = pen.getCommands()
+            if d:
+                out.append(f'<path d="{d}" fill="{fill}"/>')
+            x += hmtx[name][0] * s + track * size
+    return "".join(out)
+
+
+TAGLINE = "A JS app framework for ESP32 watches and devices."
+
+
+def banner(wm, ground, ink, muted, slab, jewel):
+    """README header, 960 x 288 — same composition as the design system's cover."""
+    b = f'<rect width="960" height="288" fill="{ground}"/>'
+    b += f'<rect x="528" y="-24" width="192" height="336" rx="22" fill="{slab}"/>'
+    b += (f'<g stroke="{slab}" stroke-width="48" stroke-linecap="round">'
+          '<line x1="843" y1="93" x2="936" y2="0"/><line x1="843" y1="195" x2="912" y2="264"/></g>')
+    b += f'<circle cx="792" cy="144" r="72" fill="{RUBY}"/><circle cx="792" cy="144" r="20" fill="{ground}"/>'
+    b += "".join(f'<circle cx="600" cy="{y}" r="12" fill="{jewel}"/>' for y in (72, 144, 216))
+    b += text_paths(wm, (("Kaliber", 800), ("OS", 400)), 40, 196, 80, ink)
+    b += text_paths(wm, ((TAGLINE, 400),), 40, 243, 14, muted, track=0)
+    return b
+
+
 def write(name, data):
     path = os.path.join(OUT, name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -170,7 +204,16 @@ def main(ttf):
               svg(width, 96, mark_shapes(ink, stone, mono=mono) + body, "KaliberOS"))
 
 
+def main_banner(ttf):
+    wm = Wordmark(ttf)
+    write("banner/kaliberos-banner.svg",
+          svg(960, 288, banner(wm, GROUND, INK, "#605d5d", INK, RUBY_AMB), "KaliberOS — " + TAGLINE))
+    write("banner/kaliberos-banner-dark.svg",
+          svg(960, 288, banner(wm, "#000000", GROUND, N500, N900, RUBY_AMB), "KaliberOS — " + TAGLINE))
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     main(sys.argv[1])
+    main_banner(sys.argv[1])
